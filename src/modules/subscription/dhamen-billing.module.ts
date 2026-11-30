@@ -145,7 +145,7 @@ export class DhamenBillingService {
       eq(subscriptionPaymentsTable.id, rowId), eq(subscriptionPaymentsTable.userId, user.id), eq(subscriptionPaymentsTable.gateway, "dhamen"),
     ));
     if (!row) throw new NotFoundException("الدفعة غير موجودة");
-    return this.settle(row);
+    return { ...(await this.settle(row)), kind: row.kind ?? "subscription" };
   }
 
   /**

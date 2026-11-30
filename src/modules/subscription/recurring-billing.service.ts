@@ -121,7 +121,8 @@ export class RecurringBillingService {
     if (!u) throw new NotFoundException("Account not found");
     const method = await this.defaultMethod(ownerId, u.defaultPaymentMethodId);
     return {
-      enabled: tokenizationEnabled(ownerId),
+      // Saved method + auto-renew controls: Moyasar in-app checkout, or Dhamen as the only gateway.
+      enabled: tokenizationEnabled(ownerId) || dhamenOnly(),
       publishableKey: tokenizationEnabled(ownerId) ? moyasarPublishableKey() : null,
       testMode: isMoyasarTestMode(),
       applePay: applePayRecurringEnabled(),

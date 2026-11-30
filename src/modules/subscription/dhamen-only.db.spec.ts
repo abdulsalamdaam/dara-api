@@ -131,6 +131,11 @@ describe("BILLING_GATEWAY=dhamen (real Postgres)", { skip: fv2DbSkip }, () => {
     assert.equal(tokenizationEnabled(ACC), false);
   });
 
+  it("the billing overview still shows the saved-method / auto-renew panel", async () => {
+    assert.equal(((await recurring.overview(ACC)) as any).enabled, true);
+    assert.equal(((await recurring.overview(ACC)) as any).publishableKey, null, "no Moyasar key handed out");
+  });
+
   it("the Moyasar hosted-invoice pay route refuses with USE_DHAMEN and calls nobody", async () => {
     const e = await caught(subs.pay(holder, { plan: "basic", cycle: "yearly" }));
     assert.equal(e?.status, 400);
@@ -167,6 +172,7 @@ describe("BILLING_GATEWAY=dhamen (real Postgres)", { skip: fv2DbSkip }, () => {
     pays(await refOf(payment.paymentId!));
     const r = await dhamen.complete(holder, payment.paymentId!);
     assert.equal(r.status, "paid");
+    assert.equal((r as any).kind, "addon");
     await drainAsync();
     assert.equal((await q(`select status from account_limit_addons where id = $1`, [addon.id]))[0].status, "active");
     assert.equal((await q(`select count(*)::int c from payment_methods where user_id = $1`, [ACC]))[0].c, 0, "an add-on saves no renewal method");
