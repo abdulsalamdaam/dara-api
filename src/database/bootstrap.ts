@@ -851,6 +851,16 @@ export async function ensureSchema(): Promise<void> {
       log.warn(`ensure rental offer sends failed: ${err?.message || err}`);
     }
 
+    // 0104: users.due_email_enabled + due_email_log (daily due-installments email). Profile
+    // selects read the column, so a failure here is an error.
+    try {
+      const de = findSqlFile(join("drizzle", "0104_due_payment_email.sql"));
+      if (de) await client.query(readFileSync(de, "utf8"));
+      else log.error("0104_due_payment_email.sql not found — users.due_email_enabled missing");
+    } catch (err: any) {
+      log.error(`ensure due payment email failed: ${err?.message || err}`);
+    }
+
     // Phase 1.6: refresh system role permissions on every boot. Keeps the
     // roles table in sync with code-side ROLE_PRESETS + EMPLOYEE_PRESETS
     // without requiring a hand-written migration each time we add a

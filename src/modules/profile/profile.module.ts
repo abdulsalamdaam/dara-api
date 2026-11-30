@@ -22,6 +22,8 @@ const USER_PROFILE_FIELDS = {
   companyId: usersTable.companyId,
   roleId: usersTable.roleId,
   ownerUserId: usersTable.ownerUserId,
+  /** Daily email when rent installments fall due (0104) — account holders only. */
+  dueEmailEnabled: usersTable.dueEmailEnabled,
   createdAt: usersTable.createdAt,
 } as const;
 
@@ -72,6 +74,12 @@ class ProfileController {
     const updateData: Record<string, unknown> = {};
     for (const k of EDITABLE_USER_FIELDS) {
       if (body[k] !== undefined) updateData[k] = body[k] === "" ? null : body[k];
+    }
+    // The due-payments email is the account's, so only the account holder switches it.
+    if (body.dueEmailEnabled !== undefined) {
+      if (typeof body.dueEmailEnabled !== "boolean") throw new BadRequestException("dueEmailEnabled must be true or false");
+      if (user.ownerUserId) throw new BadRequestException("هذا الإعداد لصاحب الحساب فقط");
+      updateData.dueEmailEnabled = body.dueEmailEnabled;
     }
     if (Object.keys(updateData).length === 0) throw new BadRequestException("لا توجد بيانات للتحديث");
     const [u] = await this.db.update(usersTable).set(updateData).where(eq(usersTable.id, user.id)).returning(USER_PROFILE_FIELDS);

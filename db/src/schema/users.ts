@@ -40,6 +40,8 @@ export const usersTable = pgTable("users", {
    * registrations the admin sees the verification status before approving.
    * The token is stored as a sha256 hash (searchable) with an expiry.
    */
+  /** Daily email when rent installments fall due (0104). Settings → Notifications. */
+  dueEmailEnabled: boolean("due_email_enabled").notNull().default(true),
   emailVerified: boolean("email_verified").notNull().default(false),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
   emailVerifyTokenHash: text("email_verify_token_hash"),
