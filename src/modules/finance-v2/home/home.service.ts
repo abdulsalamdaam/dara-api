@@ -76,7 +76,12 @@ export class FinanceHomeService {
     // Month-close progress (n/8) from the monthly-close screen's own aggregator; best effort.
     if (close && this.screens) {
       try {
-        const mc: any = await this.screens.monthClose(scope, close.month);
+        // The month due for closing = the last month that has ended (the monthly-close screen opens on it too).
+        const d = new Date(`${today}T00:00:00Z`);
+        const lastDay = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10) === today;
+        const target = lastDay ? today.slice(0, 7) : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toISOString().slice(0, 7);
+        if (target >= close.month) (close as any).month = target;
+        const mc: any = await this.screens.monthClose(scope, (close as any).month);
         (close as any).stepsDone = mc.done; (close as any).stepsTotal = mc.total;
       } catch { /* the home still renders without it */ }
     }
