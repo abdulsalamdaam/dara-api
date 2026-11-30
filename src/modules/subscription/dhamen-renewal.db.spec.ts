@@ -94,6 +94,7 @@ describe("Dhamen checkout and renewals (real Postgres)", { skip: fv2DbSkip }, ()
     await t.apply(join(__dirname, "../../../db/drizzle/0097_moyasar_tokenization.sql"));
     await t.apply(join(__dirname, "../../../db/drizzle/0098_linked_member_prices.sql"));
     await t.apply(join(__dirname, "../../../db/drizzle/0099_bank_transfer.sql"));
+    await t.apply(join(__dirname, "../../../db/drizzle/0104_due_payment_email.sql"));
     await t.apply(join(__dirname, "../../../db/drizzle/0103_subscription_gateway.sql"));
     const db = drizzle(t.pool, { schema }) as any;
     const pdf = { htmlToPdf: async () => Buffer.from("%PDF-1.4 stub") } as any;
