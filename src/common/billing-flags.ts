@@ -30,8 +30,24 @@ function priceMap(raw: string | undefined): Map<number, number> {
   return m;
 }
 
+/**
+ * BILLING_GATEWAY=dhamen — Dhamen (Elm) is the ONLY card gateway: every
+ * checkout, add-on and renewal goes through it and Moyasar is never called
+ * (staging, 1 Dec 2026). Needs the DHAMEN_* keys; without them nothing
+ * changes. Bank transfer is not a gateway and stays.
+ */
+export function dhamenOnly(): boolean {
+  return String(process.env.BILLING_GATEWAY || "").trim().toLowerCase() === "dhamen" && isDhamenConfigured();
+}
+
+/** Moyasar may be used: configured, and not switched off by BILLING_GATEWAY=dhamen. */
+export function moyasarActive(): boolean {
+  return isMoyasarConfigured() && !dhamenOnly();
+}
+
 /** In-app checkout for this account: on for everyone, or opted in by id. Needs both Moyasar keys. */
 export function tokenizationEnabled(accountId?: number | null): boolean {
+  if (dhamenOnly()) return false;
   if (!isMoyasarConfigured() || !moyasarPublishableKey()) return false;
   if (flag("BILLING_TOKENIZATION_ENABLED")) return true;
   return accountId != null && idList(process.env.BILLING_TOKENIZATION_USERS).has(accountId);
@@ -50,6 +66,6 @@ export function testPriceFor(accountId?: number | null): number | null {
  */
 export function dhamenEnabled(accountId?: number | null): boolean {
   if (!isDhamenConfigured()) return false;
-  if (flag("BILLING_DHAMEN_ENABLED")) return true;
+  if (dhamenOnly() || flag("BILLING_DHAMEN_ENABLED")) return true;
   return accountId != null && idList(process.env.BILLING_DHAMEN_USERS).has(accountId);
 }

@@ -6,6 +6,10 @@ import { chargedVatRate } from "../../common/packages";
 import { amountInclVat, type CatalogEntry } from "../../common/addon-catalog";
 import { LIMIT_KEYS, isLimitKey } from "../../common/limits";
 import { cancelMoyasarInvoice, createMoyasarInvoice, fetchMoyasarInvoice } from "../../common/moyasar";
+import { cancelDhamenPayment, createDhamenPayment, dhamenCustomerIdentifier, dhamenRef, fetchDhamenPaymentStatus, verifyDhamenPaid, DHAMEN_DETAIL } from "../../common/dhamen";
+import { dhamenOnly } from "../../common/billing-flags";
+import { activateFromPaidRow } from "../subscription/subscription.module";
+import type { SubscriptionInvoiceService } from "../subscription/subscription-invoice.service";
 import { AddonCatalogService } from "./addon-catalog.service";
 import type { AddonPaymentResult, LimitsBillingPort } from "./limits-billing.port";
 
@@ -88,6 +92,27 @@ export function addonDescription(addon: Pick<AccountLimitAddon, "limitKey" | "qu
   return `إضافة على الباقة: ${label}`;
 }
 
+type PaymentRow = typeof subscriptionPaymentsTable.$inferSelect;
+
+/**
+ * Where a pending Dhamen add-on row stands, asked of Dhamen (never trusted
+ * from the browser). A verified payment is activated on the spot, exactly as
+ * the notification / complete path would.
+ */
+export async function checkDhamenAddonRow(
+  db: Drizzle, row: PaymentRow, invoices?: SubscriptionInvoiceService,
+): Promise<"paid" | "mismatch" | "closed" | "open"> {
+  if (row.status === "paid") return "paid";
+  if (row.gateway !== "dhamen" || !row.gatewayRef) return "closed";
+  const s = await fetchDhamenPaymentStatus(row.gatewayRef).catch(() => null);
+  if (!s) return "open";
+  const check = verifyDhamenPaid(row, s);
+  if (check.ok) { await activateFromPaidRow(db, row, { paidAt: new Date() }, invoices); return "paid"; }
+  if (Number(s.paymentStatus) === 1) return "mismatch";
+  const d = Number(s.paymentStatusDetail);
+  return d === DHAMEN_DETAIL.REJECTED || d === DHAMEN_DETAIL.EXPIRED || d === DHAMEN_DETAIL.CANCELLED ? "closed" : "open";
+}
+
 /**
  * LIMITS_BILLING_PORT: opens and cancels the Moyasar invoice of an add-on.
  *
@@ -118,6 +143,8 @@ export class LimitsBillingService implements LimitsBillingPort {
     if (charge.total <= 0) throw new Error(`add-on ${addon.id} costs nothing — grant it free instead`);
     const item = addon.catalogKey ? await this.catalog.find(addon.catalogKey) : null;
     const description = addonDescription(addon, item, charge.months);
+
+    if (dhamenOnly()) return this.createDhamenAddonPayment(addon, acct, charge.total, description);
 
     const [row] = await this.db.insert(subscriptionPaymentsTable).values({
       userId: addon.accountId,
@@ -152,13 +179,68 @@ export class LimitsBillingService implements LimitsBillingPort {
     }
   }
 
+  /**
+   * BILLING_GATEWAY=dhamen: the add-on is paid on Dhamen's hosted page. It
+   * returns to the billing page with `?dhamen=<row>`, which confirms through
+   * /me/subscription/dhamen/checkout/:id/complete; the notification and the
+   * pay/housekeeping checks settle it too. Not recurring — a one-off charge.
+   */
+  private async createDhamenAddonPayment(
+    addon: AccountLimitAddon,
+    acct: { packagePlan: string | null; billingCycle: string | null },
+    total: number, description: string,
+  ): Promise<AddonPaymentResult> {
+    const [row] = await this.db.insert(subscriptionPaymentsTable).values({
+      userId: addon.accountId,
+      plan: acct.packagePlan ?? "basic",
+      billingCycle: acct.billingCycle ?? "yearly",
+      amount: total.toFixed(2),
+      currency: "SAR",
+      status: "pending",
+      kind: "addon",
+      addonId: addon.id,
+      description,
+      gateway: "dhamen",
+    }).returning();
+    const ref = dhamenRef(row!.id);
+    await this.db.update(subscriptionPaymentsTable).set({ gatewayRef: ref }).where(eq(subscriptionPaymentsTable.id, row!.id));
+    const [owner] = await this.db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, addon.accountId));
+    try {
+      const created = await createDhamenPayment({
+        paymentReferenceId: ref,
+        name: owner?.name || `Dara ${addon.accountId}`,
+        customerIdentifier: dhamenCustomerIdentifier(addon.accountId),
+        amountSar: total,
+        returnUrl: `${APP_PUBLIC_URL}/dashboard/settings?section=billing&dhamen=${row!.id}`,
+        // An offer can wait days for payment; Dhamen's link lives this long.
+        expiresInMinutes: 7 * 24 * 60,
+        recurring: false,
+      });
+      if (!created.paymentUrl) throw new Error("Dhamen returned no payment URL");
+      await this.db.update(subscriptionPaymentsTable)
+        .set({ gatewayInvoiceId: created.invoiceId, paymentUrl: created.paymentUrl })
+        .where(eq(subscriptionPaymentsTable.id, row!.id));
+      return { paymentId: row!.id, payUrl: created.paymentUrl };
+    } catch (err) {
+      await this.db.update(subscriptionPaymentsTable).set({ status: "cancelled" })
+        .where(eq(subscriptionPaymentsTable.id, row!.id));
+      throw err;
+    }
+  }
+
   async cancelAddonPayment(addon: AccountLimitAddon): Promise<void> {
     if (addon.paymentId == null) return;
     const [row] = await this.db.select().from(subscriptionPaymentsTable)
       .where(and(eq(subscriptionPaymentsTable.id, addon.paymentId), eq(subscriptionPaymentsTable.kind, "addon")))
       .limit(1);
     if (!row || row.status !== "pending") return;
-    if (row.moyasarInvoiceId) {
+    if (row.gateway === "dhamen") {
+      // Paid meanwhile → leave it pending; the notification / pay / housekeeping
+      // checks activate it (with its invoice).
+      const st = row.gatewayRef ? await fetchDhamenPaymentStatus(row.gatewayRef).catch(() => null) : null;
+      if (st && Number(st.paymentStatus) === 1) return;
+      if (row.gatewayRef) await cancelDhamenPayment(row.gatewayRef).catch(() => false);
+    } else if (row.moyasarInvoiceId) {
       try { await cancelMoyasarInvoice(row.moyasarInvoiceId); } catch (err: any) {
         // Already cancelled at Moyasar, or not configured — non-fatal, like pay().
         // But if it was PAID meanwhile, leave the row pending: the webhook or

@@ -1,4 +1,4 @@
-import { tokenizationEnabled, testPriceFor } from "../../common/billing-flags";
+import { tokenizationEnabled, testPriceFor, dhamenOnly } from "../../common/billing-flags";
 import { BadRequestException, Inject, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull, lt, lte, ne, sql } from "drizzle-orm";
@@ -484,6 +484,9 @@ export class RecurringBillingService {
 
     const method = await this.defaultMethod(userId, u.defaultPaymentMethodId);
     const viaDhamen = method?.gateway === "dhamen";
+    // BILLING_GATEWAY=dhamen: a Moyasar card is never charged. Nothing is sent;
+    // the account pays its next period through Dhamen (which saves a new method).
+    if (!viaDhamen && dhamenOnly()) return { status: "skipped", reason: "moyasar_disabled" };
     if (viaDhamen ? !isDhamenConfigured() : !isMoyasarConfigured()) {
       return { status: "skipped", reason: viaDhamen ? "dhamen_not_configured" : "moyasar_not_configured" };
     }

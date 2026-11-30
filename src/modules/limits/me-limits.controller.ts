@@ -18,6 +18,8 @@ import { activateFromPaidRow, evidenceFromInvoice, verifyMoyasarPaid } from "../
 import { SubscriptionInvoiceService } from "../subscription/subscription-invoice.service";
 import { LimitsService } from "./limits.service";
 import { LIMITS_BILLING_PORT, type LimitsBillingPort } from "./limits-billing.port";
+import { checkDhamenAddonRow } from "./limits-billing.service";
+import { dhamenOnly } from "../../common/billing-flags";
 import type { AddonView, CatalogItem, EffectiveLimit } from "./limits.types";
 
 /**
@@ -114,6 +116,15 @@ export class MeLimitsController {
       const [row] = await this.db.select().from(subscriptionPaymentsTable)
         .where(and(eq(subscriptionPaymentsTable.id, addon.paymentId), eq(subscriptionPaymentsTable.userId, accountId))).limit(1);
       if (row?.status === "paid") return { url: null, alreadyPaid: true };
+      if (row?.status === "pending" && row.gateway === "dhamen") {
+        const st = await checkDhamenAddonRow(this.db, row, this.invoices);
+        if (st === "paid") return { url: null, alreadyPaid: true };
+        if (st === "mismatch") throw new BadRequestException("الدفعة قيد المراجعة، تواصل مع الدعم · This payment needs review; contact support");
+        if (st === "open" && row.paymentUrl && dhamenOnly()) {
+          if (addon.status === "offered") await this.markPending(addon.id);
+          return { url: row.paymentUrl };
+        }
+      }
       if (row?.status === "pending" && row.moyasarInvoiceId && isMoyasarConfigured()) {
         const inv = await fetchMoyasarInvoice(row.moyasarInvoiceId).catch(() => null);
         const st = String(inv?.status || "").toLowerCase();
@@ -134,7 +145,7 @@ export class MeLimitsController {
       await this.billing.cancelAddonPayment(addon).catch(() => undefined);
     }
 
-    if (!isMoyasarConfigured()) throw new BadRequestException("بوابة الدفع غير مُهيأة بعد. يرجى المحاولة لاحقاً.");
+    if (!isMoyasarConfigured() && !dhamenOnly()) throw new BadRequestException("بوابة الدفع غير مُهيأة بعد. يرجى المحاولة لاحقاً.");
     const payment = await this.billing.createAddonPayment(addon);
     if (!payment.paymentId || !payment.payUrl) throw new BadRequestException("تعذّر إنشاء فاتورة الدفع، حاول لاحقاً");
     await this.db.update(accountLimitAddonsTable)

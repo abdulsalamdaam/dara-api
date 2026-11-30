@@ -4,6 +4,7 @@ import { accountLimitAddonsTable, subscriptionPaymentsTable, type AccountLimitAd
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
 import { effectiveLimit, isLimitKey } from "../../common/limits";
 import { fetchMoyasarInvoice, isMoyasarConfigured } from "../../common/moyasar";
+import { checkDhamenAddonRow } from "./limits-billing.service";
 import { activateFromPaidRow, evidenceFromInvoice, verifyMoyasarPaid } from "../subscription/subscription.module";
 import { SubscriptionInvoiceService } from "../subscription/subscription-invoice.service";
 import { LIMITS_BILLING_PORT, type LimitsBillingPort } from "./limits-billing.port";
@@ -152,9 +153,13 @@ export class LimitsHousekeepingService implements OnModuleInit, OnModuleDestroy 
 
   /** Before cancelling a stale offer: was its invoice paid and the webhook missed? Then activate it. */
   private async paidMeanwhile(a: AccountLimitAddon): Promise<boolean> {
-    if (a.paymentId == null || !isMoyasarConfigured()) return false;
+    if (a.paymentId == null) return false;
     const [row] = await this.db.select().from(subscriptionPaymentsTable)
       .where(and(eq(subscriptionPaymentsTable.id, a.paymentId), eq(subscriptionPaymentsTable.kind, "addon"))).limit(1);
+    if (row?.status === "pending" && row.gateway === "dhamen") {
+      return (await checkDhamenAddonRow(this.db, row, this.invoices).catch(() => "open")) === "paid";
+    }
+    if (!isMoyasarConfigured()) return false;
     if (!row || row.status !== "pending" || !row.moyasarInvoiceId) return false;
     const inv = await fetchMoyasarInvoice(row.moyasarInvoiceId).catch(() => null);
     if (String(inv?.status || "").toLowerCase() !== "paid") return false;

@@ -1,4 +1,4 @@
-import { tokenizationEnabled, testPriceFor, dhamenEnabled } from "../../common/billing-flags";
+import { tokenizationEnabled, testPriceFor, dhamenEnabled, dhamenOnly } from "../../common/billing-flags";
 import { BadRequestException, Body, Controller, Get, Inject, Module, NotFoundException, Param, Post, Req, Res, UseGuards } from "@nestjs/common";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { and, desc, eq, ne } from "drizzle-orm";
@@ -363,7 +363,8 @@ export class SubscriptionController {
       // will actually be charged rather than a copy of the price list.
       prices: planPriceTable(),
       payable: payer ? false : isPayablePlan(owner?.packagePlan),
-      moyasarConfigured: isMoyasarConfigured(),
+      moyasarConfigured: isMoyasarConfigured() && !dhamenOnly(),
+      gateway: dhamenOnly() ? "dhamen" : "moyasar",
       // In-app checkout with a saved card (recurring-billing.service.ts). When
       // false the web keeps the hosted-invoice link flow.
       tokenizationEnabled: tokenizationEnabled(ownerId),
@@ -486,6 +487,8 @@ export class SubscriptionController {
   @Post("pay")
   @RequirePermissions(PERMISSIONS.SUBSCRIPTION_MANAGE)
   async pay(@CurrentUser() user: AuthUser, @Body() body: any) {
+    // BILLING_GATEWAY=dhamen: Moyasar is off — the client must use /me/subscription/dhamen/checkout.
+    if (dhamenOnly()) throw new BadRequestException({ code: "USE_DHAMEN", message: "الدفع يتم عبر ضامن" });
     const { ownerId, plan, cycle, amount, shared } = await resolvePaySelection(this.db, user, body);
 
     if (!isMoyasarConfigured()) {
