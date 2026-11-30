@@ -51,6 +51,19 @@ export function buildVerifyEmailLink(token: string): string {
 /** Where the account holder sees limits, add-ons and their Pay buttons. */
 export const BILLING_PAGE_URL = `${APP_PUBLIC_URL.replace(/\/$/, "")}/dashboard/settings?section=billing`;
 
+/** One installment in the daily due-payments email. */
+export interface DuePaymentLine {
+  tenantName: string | null;
+  contractNumber: string | null;
+  /** "برج النخيل · 12" — property and unit(s), when known. */
+  place: string | null;
+  /** What is left to collect on the installment (after part payments). */
+  remaining: number;
+}
+
+/** Where the account sees its due installments. */
+export const COLLECTIONS_PAGE_URL = `${APP_PUBLIC_URL.replace(/\/$/, "")}/dashboard/collections`;
+
 /** `quantity: null` = don't state a count (an Ejar lookups pack). */
 export interface LimitAddonItem { labelAr: string; labelEn: string; quantity: number | null }
 
@@ -736,6 +749,58 @@ export class EmailService {
       html,
       text: `${greetingAr(name)}،\nجهّزنا لك إضافة على حدود حسابك في دارا: ${list}.${amount ? `\nالمبلغ شامل الضريبة: ${amount}` : ""}${expires ? `\nالعرض متاح حتى ${expires}` : ""}\nادفع من صفحة الفوترة: ${url}\n\nAn add-on to your Dara account limits is ready to pay: ${url}`,
       category: "limits-addon-offer",
+    });
+  }
+
+  /**
+   * Daily: the account's rent installments that fall due today (DueEmailService).
+   * One email per account, however many installments.
+   */
+  async sendDuePaymentsDigest(to: string, name: string, payload: { date: string; lines: DuePaymentLine[] }): Promise<boolean> {
+    if (!to || !payload.lines.length) return false;
+    const safeName = escapeHtml(name || "");
+    const n = payload.lines.length;
+    const total = payload.lines.reduce((a, l) => a + l.remaining, 0);
+    const shown = payload.lines.slice(0, 50);
+    const cell = "padding:8px 6px;border-bottom:1px solid #e2e8f0;";
+    const rows = shown.map((l) => `<tr>
+        <td style="${cell}color:#010f35;font-weight:700;">${escapeHtml(l.tenantName || "—")}</td>
+        <td style="${cell}color:#334155;">${l.place ? escapeHtml(l.place) : "—"}${l.contractNumber ? `<div style="color:#94a3b8;font-size:12px;" dir="ltr">${escapeHtml(l.contractNumber)}</div>` : ""}</td>
+        <td style="${cell}color:#010f35;font-weight:700;white-space:nowrap;" dir="ltr">${sarAmount(l.remaining)}</td>
+      </tr>`).join("");
+    const more = n > shown.length ? `<p style="margin:0 0 12px;color:#64748b;font-size:13px;">و${n - shown.length} دفعة أخرى في المنصة.</p>` : "";
+    const countAr = n === 1 ? "دفعة إيجار واحدة" : n === 2 ? "دفعتا إيجار" : `${n} دفعات إيجار`;
+    const html = layout(`
+      <h1 style="color:#010f35;margin:0 0 16px;font-size:22px;">دفعات مستحقة اليوم</h1>
+      <p style="margin:0 0 12px;color:#334155;line-height:1.7;">
+        ${greetingAr(safeName)}،<br/>
+        حلّ اليوم <span dir="ltr">${escapeHtml(payload.date)}</span> موعد استحقاق ${countAr} في حسابك على <strong>دارا</strong>، بإجمالي <strong dir="ltr">${sarAmount(total)}</strong>.
+      </p>
+      ${en(`${n} rent installment${n === 1 ? "" : "s"} in your Dara account fall${n === 1 ? "s" : ""} due today (${escapeHtml(payload.date)}), SAR ${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in total.`)}
+      <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
+        <tr>
+          <th style="padding:8px 6px;text-align:right;color:#64748b;font-weight:500;border-bottom:2px solid #e2e8f0;">المستأجر</th>
+          <th style="padding:8px 6px;text-align:right;color:#64748b;font-weight:500;border-bottom:2px solid #e2e8f0;">العقار / العقد</th>
+          <th style="padding:8px 6px;text-align:right;color:#64748b;font-weight:500;border-bottom:2px solid #e2e8f0;">المتبقي</th>
+        </tr>
+        ${rows}
+      </table>
+      ${more}
+      <div style="margin:24px 0;text-align:center;">
+        <a href="${COLLECTIONS_PAGE_URL}" style="display:inline-block;background:linear-gradient(135deg,#042698,#106cf8);color:#ffffff;text-decoration:none;font-weight:700;padding:12px 28px;border-radius:10px;">
+          عرض الدفعات · View payments
+        </a>
+      </div>
+      <p style="margin:24px 0 0;color:#64748b;font-size:13px;">يمكنك إيقاف هذا البريد من الإعدادات ← الإشعارات.</p>
+      ${en("You can turn this email off in Settings → Notifications.", "muted")}
+    `);
+    const lines = shown.map((l) => `- ${l.tenantName || "—"}${l.place ? ` · ${l.place}` : ""}${l.contractNumber ? ` (${l.contractNumber})` : ""}: ${sarAmount(l.remaining)}`).join("\n");
+    return this.send({
+      to,
+      subject: `دارا: ${countAr} مستحقة اليوم · Rent due today`,
+      html,
+      text: `${greetingAr(name)}،\nحلّ اليوم ${payload.date} موعد استحقاق ${countAr} بإجمالي ${sarAmount(total)}:\n${lines}\n\n${COLLECTIONS_PAGE_URL}\n\nإيقاف هذا البريد: الإعدادات ← الإشعارات.`,
+      category: "due-payments",
     });
   }
 

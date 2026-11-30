@@ -889,6 +889,15 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.error(`ensure subscription gateway failed: ${err?.message || err}`);
     }
+    // 0104: users.due_email_enabled + due_email_log (daily due-installments email). Profile
+    // selects read the column, so a failure here is an error.
+    try {
+      const de = findSqlFile(join("drizzle", "0104_due_payment_email.sql"));
+      if (de) await client.query(readFileSync(de, "utf8"));
+      else log.error("0104_due_payment_email.sql not found — users.due_email_enabled missing");
+    } catch (err: any) {
+      log.error(`ensure due payment email failed: ${err?.message || err}`);
+    }
     // finance-v2: 0101 journal bills (a supplier's opening balance from a journal line). The bills list joins it, so a failure is an error.
     try { // finance-v2:
       const fv2Jb = findSqlFile(join("drizzle", "0101_finance_v2_journal_bills.sql")); // finance-v2:
