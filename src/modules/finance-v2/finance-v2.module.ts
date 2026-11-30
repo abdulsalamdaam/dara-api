@@ -37,6 +37,8 @@ import { StatementsService } from "./reports/statements.service";
 import { ReconciliationService } from "./reports/reconciliation.service";
 import { FinanceV2AcctReportsController } from "./controllers/reports-acct.controller";
 import { AcctReportsService } from "./reports/acct-reports.service";
+import { FinanceV2AgencyReportsController } from "./controllers/reports-agency.controller"; // accountant phase 2/3: R1–R4
+import { AgencyReportsService } from "./reports/agency-reports.service"; // accountant phase 2/3: R1–R4
 import { legacyAccountingProvider } from "./reports/legacy-accounting";
 import { FinanceV2BugsController } from "./controllers/bugs.controller";
 import { FinanceV2Tier1Controller } from "./controllers/tier1.controller";
@@ -83,6 +85,7 @@ import { FinanceHomeService } from "./home/home.service";
     FinanceV2BugsController, FinanceV2Tier1Controller, FinanceV2Tier2Controller, FinanceV2Tier3Controller,
     FinanceV2ControlsController,
     FinanceV2AcctReportsController,
+    FinanceV2AgencyReportsController, // accountant phase 2/3: R1–R4
     FinanceV2AutoInvoiceController,
     FinanceV2AssetsController, // fixed assets (§8.5)
     FinanceV2CommissionController,
@@ -99,6 +102,7 @@ import { FinanceHomeService } from "./home/home.service";
     ApService, JournalExportService, FinanceSettingsService,
     ControlChecksService,
     AcctReportsService,
+    AgencyReportsService, // accountant phase 2/3: R1–R4
     AutoInvoiceService,
     AssetsService, DepreciationJobService, // fixed assets (§8.5)
     CommissionRunService, commissionIssuerProvider,
