@@ -66,6 +66,8 @@ import { FinanceV2InstallmentsController } from "./controllers/installments.cont
 import { InstallmentDocsService } from "./installment-docs.service";
 import { FinanceV2AutoProvisionService } from "./auto-provision.service";
 import { ModeMigrationService } from "./mode-migration.service";
+import { FinanceV2HomeController } from "./controllers/home.controller"; // accountant phase 2: the Accounting home
+import { FinanceHomeService } from "./home/home.service";
 
 /**
  * Finance v2 (beta): controllers and services behind the per-account
@@ -85,6 +87,7 @@ import { ModeMigrationService } from "./mode-migration.service";
     FinanceV2AssetsController, // fixed assets (§8.5)
     FinanceV2CommissionController,
     FinanceV2InstallmentsController, // accountant #3/#6/#7: installments screen
+    FinanceV2HomeController, // accountant phase 2: GET /finance/v2/home
   ],
   providers: [
     ChartService, FinanceSetupService, FinanceV2AdminService, LedgerResetService, FinanceV2Guard,
@@ -101,6 +104,7 @@ import { ModeMigrationService } from "./mode-migration.service";
     CommissionRunService, commissionIssuerProvider,
     InstallmentDocsService, // accountant #3: rent receipt from the installments screen
     FinanceV2AutoProvisionService, // on by default for plan-entitled accounts (auto-provision.service.ts)
+    FinanceHomeService, // accountant phase 2: the Accounting home
     ModeMigrationService, // plan transitions: automatic Owner → Manager rebuild (archived, restorable)
     // Tier 2 reminders: the ONLY sender binding is the dry run (DESIGN §8.3 b); nothing is ever sent.
     { provide: REMINDER_SENDER, useClass: DryRunReminderSender },
