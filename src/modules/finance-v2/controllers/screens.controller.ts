@@ -27,6 +27,13 @@ export class FinanceV2ScreensController {
     return this.screens.landlord(scopeId(req.user!), ownerId);
   }
 
+  /** Screen 05: a card per active bank / cash account (balance, in / out this month, last reconciliation) and the trust breakdown. */
+  @Get("banks-overview")
+  @RequireCapability("view")
+  banks(@Req() req: Fv2Request) {
+    return this.screens.banks(scopeId(req.user!));
+  }
+
   /** :period = YYYY-MM — the eight close steps and where each stands (from the services that own them). */
   @Get("month-close/:period")
   @RequireCapability("view")

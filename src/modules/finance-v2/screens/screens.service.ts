@@ -11,6 +11,7 @@ import { landlordsOverview } from "./landlords-overview";
 import { landlordPage } from "./landlord-page";
 import { monthClose, parseMonth } from "./month-close";
 import { documentView } from "./document-view";
+import { banksOverview } from "./banks-overview";
 
 /**
  * Accountant phase 2/3 screens (report 30 Nov 2026, screens 02, 03, 06, 07): read-only aggregations over the
@@ -54,6 +55,11 @@ export class Fv2ScreensService {
         } catch { return null; }
       } : undefined,
     });
+  }
+
+  /** Screen 05: both plans. */
+  async banks(scope: number) {
+    return banksOverview(this.q(), this.pool, scope);
   }
 
   async document(scope: number, query: any) {

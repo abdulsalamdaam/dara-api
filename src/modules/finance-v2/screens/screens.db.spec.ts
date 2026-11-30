@@ -103,6 +103,17 @@ describe("fv2 accountant screens: landlords, landlord page, monthly close, docum
     assert.equal(o.trust.covered, true);
   });
 
+  it("banks overview: a card per active account; the trust card's balance and month in/out are its 1114 lines; breakdown = R16 position", async () => {
+    const b: any = await svc.banks(U);
+    const trust = b.cards.find((c: any) => c.isTrust);
+    assert.ok(trust, "the trust account has a card");
+    assert.equal(trust.glCode, "1114");
+    assert.deepEqual([trust.balance, trust.inMonth, trust.outMonth], ["2000.00", "3000.00", "1000.00"]);
+    assert.equal(b.cards[0].isTrust, true, "trust first");
+    assert.equal(b.trust.applicable, true);
+    assert.equal(b.trust.trustBalance, trust.balance);
+  });
+
   it("landlord page: same figures, this month's collected / paid, the 2121 balance, his property and contract; 404 for a foreign id", async () => {
     const p = await svc.landlord(U, s.agent);
     assert.equal(p.figures?.due, "2000.00");
