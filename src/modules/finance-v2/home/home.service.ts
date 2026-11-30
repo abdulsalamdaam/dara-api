@@ -1,4 +1,5 @@
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import { Fv2ScreensService } from "../screens/screens.service"; // month-close progress
 import { FV2_POOL, type Fv2Pool } from "../db";
 import { fromHalalas } from "../money";
 import { riyadhToday, lastDayOfMonth, parseIsoDate } from "../dates";
@@ -47,6 +48,7 @@ export class FinanceHomeService {
     private readonly aging: ArAgingService,
     private readonly banks: BankAccountsService,
     private readonly acct: AcctReportsService,
+    @Optional() private readonly screens?: Fv2ScreensService,
   ) {}
 
   async home(scope: number, q: Record<string, any> = {}) {
@@ -70,6 +72,14 @@ export class FinanceHomeService {
       this.recent(scope, 6),
       this.postingErrors(scope),
     ]);
+
+    // Month-close progress (n/8) from the monthly-close screen's own aggregator; best effort.
+    if (close && this.screens) {
+      try {
+        const mc: any = await this.screens.monthClose(scope, close.month);
+        (close as any).stepsDone = mc.done; (close as any).stepsTotal = mc.total;
+      } catch { /* the home still renders without it */ }
+    }
 
     // ── Tenants: overdue now, and expected in the next 30 / 90 days ──
     const overdueItems = ar.items.filter((i) => i.remaining > 0 && i.dueDate < today);
