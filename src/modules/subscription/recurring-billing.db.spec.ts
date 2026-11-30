@@ -119,6 +119,7 @@ describe("recurring billing with saved Moyasar tokens (real Postgres)", { skip: 
     t = await withDb({ legacy: "full", migrate: false });
     await t.apply(MIG_0097);
     await t.apply(join(__dirname, "../../../db/drizzle/0099_bank_transfer.sql"));
+    await t.apply(join(__dirname, "../../../db/drizzle/0104_due_payment_email.sql"));
     const db = drizzle(t.pool, { schema }) as any;
     const pdf = { htmlToPdf: async () => Buffer.from("%PDF-1.4 stub") } as any;
     const email = {
