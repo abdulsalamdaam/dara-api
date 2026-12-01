@@ -362,7 +362,8 @@ export class ExtraChecks {
     const cutoffOp = asOf >= today ? "<" : "<=";
     const cutoff = asOf >= today ? today : asOf;
     const r = await this.pool.query(
-      `select p.id as "paymentId", p.contract_id as "contractId", to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.amount::text as amount, p.status::text as status
+      `select p.id as "paymentId", p.contract_id as "contractId", c.contract_number as "contractNumber", c.tenant_name as "tenantName",
+              to_char(p.due_date, 'YYYY-MM-DD') as "dueDate", p.amount::text as amount, p.status::text as status
          from payments p join contracts c on c.id = p.contract_id and c.user_id = p.user_id
          left join finance_contract_dims d on d.contract_id = c.id and d.user_id = c.user_id
         where p.user_id = $1 and p.due_date ${cutoffOp} $2::date

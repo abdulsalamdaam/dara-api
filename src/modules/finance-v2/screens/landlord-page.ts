@@ -57,12 +57,16 @@ export async function landlordPage(q: Sql, pool: Fv2Pool, scope: number, ownerId
   });
 
   // This month by posting rule (the statement's own classes): collected = E03 credits, expenses = E18/E38, paid = E19.
+  // A reversal counts under the rule of the entry it reverses, so a corrected expense nets out (accountant 30 Nov
+  // 2026, office note 2: 1,725 here against 575 in the list and R1 — the 1,150 maintenance and its reversal).
   const monthStart = `${today.slice(0, 7)}-01`;
+  const RULE = `coalesce(o.payload->>'rule', e.payload->>'rule')`;
   const [m] = await q.rows(
-    `select coalesce(sum(l.credit - l.debit) filter (where e.payload->>'rule' = 'E03'), 0)::text as collected,
-            coalesce(sum(l.debit - l.credit) filter (where e.payload->>'rule' in ('E18','E38')), 0)::text as expenses,
-            coalesce(sum(l.debit - l.credit) filter (where e.payload->>'rule' = 'E19'), 0)::text as paid
+    `select coalesce(sum(l.credit - l.debit) filter (where ${RULE} = 'E03'), 0)::text as collected,
+            coalesce(sum(l.debit - l.credit) filter (where ${RULE} in ('E18','E38')), 0)::text as expenses,
+            coalesce(sum(l.debit - l.credit) filter (where ${RULE} = 'E19'), 0)::text as paid
        from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+       left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
        join accounts a on a.id = l.account_id and a.user_id = l.user_id
       where l.user_id = $1 and a.system_key = 'landlord_payable' and l.owner_id = $2 and l.entry_date between $3::date and $4::date`,
     [scope, ownerId, monthStart, today]);

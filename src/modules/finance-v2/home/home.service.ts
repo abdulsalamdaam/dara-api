@@ -69,7 +69,7 @@ export class FinanceHomeService {
       this.latestControls(scope),
       this.nextClose(scope, today),
       this.draftDocuments(scope),
-      this.recent(scope, 6),
+      this.recent(scope, 6, lang),
       this.postingErrors(scope),
     ]);
 
@@ -161,8 +161,18 @@ export class FinanceHomeService {
       const expenses = (pp.rows as any[]).reduce((t, r) => t + h(r.expenses), 0);
       const units = props.reduce((t, r) => t + (r.units ?? 0), 0);
       const leased = props.reduce((t, r) => t + (r.leased ?? 0), 0);
+      // The income statement's view of the same month (accrual: rent earned when due), and how much of the cash
+      // collected was paid ahead for a later installment (accountant 30 Nov 2026, عقاري notes 1–2: the home said
+      // 17,385 and 140% while the income statement said 12,385 — the 5,000 was December's installment paid early).
+      const revenue = props.reduce((t, r) => t + h(r.revenue), 0) + (pp.rows as any[]).filter((r) => r.propertyId == null).reduce((t, r) => t + h(r.revenue), 0);
+      const adv = await this.pool.query(
+        `select coalesce(sum(pc.amount), 0)::text as v from payment_collections pc join payments p on p.id = pc.payment_id and p.user_id = pc.user_id
+          where pc.user_id = $1 and pc.collected_date between $2::date and $3::date and p.due_date > $4::date and p.deleted_at is null`,
+        [scope, monthStart, today, monthEnd]);
+      const advance = Math.min(h(adv.rows[0]?.v ?? "0"), Math.max(0, collected));
       aqari = {
         month, net: M(collected - expenses), collected: M(collected), billed: M(billed),
+        revenue: M(revenue), incomeNet: M(revenue - expenses), advance: M(advance), collectedForMonth: M(collected - advance),
         collectionPct: billed > 0 ? Math.round((collected * 100) / billed) : null, expenses: M(expenses),
         occupancy: { units, leased, vacant: Math.max(0, units - leased) },
         properties: props.map((r) => ({
@@ -267,11 +277,16 @@ export class FinanceHomeService {
   }
 
   /** The latest posted entries that moved a cash, bank or trust account, with the signed cash movement and its account. */
-  private async recent(scope: number, limit: number) {
+  private async recent(scope: number, limit: number, lang: "ar" | "en" = "ar") {
     const r = await this.pool.query(
       `select e.id::int as id, e.entry_no, to_char(e.entry_date,'YYYY-MM-DD') as d, e.memo, e.source_type, e.source_id::int as source_id,
               sum(l.debit - l.credit)::text as amount,
               bool_or(l.account_id in (select gl_account_id from bank_accounts where user_id = $1 and is_trust)) as trust,
+              -- The cash / bank account(s) the entry actually moved (accountant 30 Nov 2026, office note 4: a payment from
+              -- the cash box was labelled «بنك المكتب»).
+              (select json_agg(json_build_object('id', b.id, 'kind', b.kind, 'nameAr', b.name_ar, 'nameEn', b.name_en, 'isTrust', b.is_trust) order by b.is_trust desc, b.id)
+                 from bank_accounts b where b.user_id = $1 and b.gl_account_id in (
+                   select x.account_id from journal_lines x where x.entry_id = e.id and x.user_id = e.user_id)) as accounts,
               (select si.number from journal_lines x join simple_invoices si on si.id = x.document_id and si.user_id = x.user_id
                 where x.entry_id = e.id and x.user_id = e.user_id and x.document_id is not null limit 1) as doc_no
          from journal_entries e
@@ -282,6 +297,9 @@ export class FinanceHomeService {
     return r.rows.map((x: any) => ({
       entryId: x.id, entryNo: x.entry_no, documentNumber: x.doc_no ?? null, date: x.d, memo: x.memo ?? null,
       sourceType: x.source_type, sourceId: x.source_id, amount: M(h(x.amount)), account: x.trust ? "trust" : "office",
+      accounts: (Array.isArray(x.accounts) ? x.accounts : []).map((b: any) => ({
+        id: Number(b.id), kind: b.kind as "bank" | "cash", isTrust: b.isTrust === true, name: (lang === "en" ? b.nameEn || b.nameAr : b.nameAr) ?? null,
+      })),
     }));
   }
 }
