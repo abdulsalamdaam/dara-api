@@ -38,7 +38,7 @@ const LIST_LIMIT = 200;
 const LABELS: Record<string, { ar: string; en: string }> = {
   R1: { ar: "ذمم المستأجرين (الحساب الرقابي) مقابل الأرصدة المفتوحة", en: "AR control vs open items" },
   R2: { ar: "التأمينات المحتفظ بها مقابل سندات التأمين", en: "Deposits held vs deposit vouchers" },
-  R3: { ar: "مستحقات الملاك مقابل تقرير مستحقات الملاك", en: "Landlord payable vs landlord-dues report" },
+  R3: { ar: "مستحقات المؤجرين مقابل تقرير مستحقات المؤجرين", en: "Landlord payable vs landlord-dues report" },
   R4: { ar: "النقد والبنوك مقابل الحركات المصدرية", en: "Bank and cash vs source movements" },
   R5: { ar: "ضريبة المخرجات مقابل المستندات", en: "Output VAT vs documents" },
   R6: { ar: "اكتمال الترحيل", en: "Posting completeness" },

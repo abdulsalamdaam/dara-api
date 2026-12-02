@@ -898,6 +898,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.error(`ensure due payment email failed: ${err?.message || err}`);
     }
+    // 0105: «الملاك» → «المؤجرين» in the default agency account names (names only; a failure leaves the old names).
+    try {
+      const ln = findSqlFile(join("drizzle", "0105_landlord_account_names.sql"));
+      if (ln) await client.query(readFileSync(ln, "utf8"));
+      else log.warn("0105_landlord_account_names.sql not found — agency accounts keep their old Arabic names");
+    } catch (err: any) {
+      log.warn(`rename landlord account names failed: ${err?.message || err}`);
+    }
     // finance-v2: 0101 journal bills (a supplier's opening balance from a journal line). The bills list joins it, so a failure is an error.
     try { // finance-v2:
       const fv2Jb = findSqlFile(join("drizzle", "0101_finance_v2_journal_bills.sql")); // finance-v2:

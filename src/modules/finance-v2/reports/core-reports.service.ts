@@ -72,8 +72,8 @@ export const SYNTHETIC_LABELS: Record<string, { nameAr: string; nameEn: string }
   unallocated: { nameAr: "بنود غير مخصّصة (قيود جزء منها خارج التصفية)", nameEn: "Unallocated lines (entries partly outside the filter)" },
   current_year_profit: { nameAr: "صافي ربح السنة الحالية", nameEn: "Current year profit" },
   tenant_credits: { nameAr: "دفعات مقدمة وأرصدة دائنة للمستأجرين", nameEn: "Tenant advances and credit balances" },
-  landlord_debits: { nameAr: "مستحق من الملاك (أرصدة مدينة)", nameEn: "Due from landlords (debit balances)" },
-  agency_difference: { nameAr: "فرق أرصدة الوكالة (ذمم مُدارة ناقص حصة الملاك)", nameEn: "Agency balance difference (managed receivables less landlord share)" },
+  landlord_debits: { nameAr: "مستحق من المؤجرين (أرصدة مدينة)", nameEn: "Due from landlords (debit balances)" },
+  agency_difference: { nameAr: "فرق أرصدة الوكالة (ذمم مُدارة ناقص حصة المؤجرين)", nameEn: "Agency balance difference (managed receivables less landlord share)" },
 };
 
 const bad = (error: string, message: string) => new BadRequestException({ error, message });

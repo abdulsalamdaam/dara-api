@@ -6,7 +6,7 @@ import { expectedCommission, monthLabel } from "../commission-run";
 import { riyadhToday } from "../dates";
 
 /**
- * Accountant phase 3, screen 02 «الملاك» and screen 03 «صفحة المالك» (report
+ * Accountant phase 3, screen 02 «المؤجرين» and screen 03 «صفحة المؤجر» (report
  * 30 Nov 2026, pp. 11). No new money math: every figure is read from what
  * already exists and is already reconciled —
  *
@@ -139,7 +139,7 @@ export async function landlordsOverview(q: Sql, pool: Fv2Pool, scope: number, le
       a.available = a.due;
       acc.set(id, a);
     }
-    // Every agent landlord shows, even with nothing yet (the mock lists «مالك مسجل ضريبياً» at zeros).
+    // Every agent landlord shows, even with nothing yet (the mock lists «مؤجر مسجل ضريبياً» at zeros).
     for (const o of owners) if (!o.holder && !acc.has(Number(o.id))) acc.set(Number(o.id), empty());
   }
 

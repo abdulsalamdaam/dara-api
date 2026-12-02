@@ -7,7 +7,7 @@ import { monthLabel } from "../commission-run";
 import { commissionsByMonth, landlordsOverview, type LandlordOverviewRow } from "./landlords-overview";
 
 /**
- * Screen 03 «صفحة المالك» (accountant report, p. 11): the header, the figures
+ * Screen 03 «صفحة المؤجر» (accountant report, p. 11): the header, the figures
  * (the same row the landlords list shows: the dues report), his properties and
  * contracts, a month-by-month summary of his 2121 sub-ledger, his commission
  * runs and an activity list. The movements tab itself is the existing landlord

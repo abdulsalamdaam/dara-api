@@ -23,7 +23,7 @@ import {
 /**
  * The agency reports of the accountant's phase 2/3 report (pages 6–8):
  *
- *  R1 «مستحقات الملاك»  GET /finance/v2/reports/landlord-dues
+ *  R1 «مستحقات المؤجرين»  GET /finance/v2/reports/landlord-dues
  *     Per agent landlord as of a date: every 2121 line classified into opening,
  *     collected, expenses, commission, paid and adjustments; due = Σ = his 2121
  *     balance (so the total is the ledger's 2121, checked in the response);
@@ -49,7 +49,7 @@ import {
  * plan-upgrade 403. Read-only; every query is scoped to the account.
  */
 
-const AGENCY_LOCK_AR = "مستحقات الملاك وحساب الأمانات والعمولات متاحة في باقة «المكاتب العقارية» وباقة «الشركات».";
+const AGENCY_LOCK_AR = "مستحقات المؤجرين وحساب الأمانات والعمولات متاحة في باقة «المكاتب العقارية» وباقة «الشركات».";
 
 type Row = Record<string, any>;
 const S = (n: number) => fromHalalas(n);

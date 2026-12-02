@@ -1,7 +1,7 @@
 /**
  * The monthly management-commission run on the COLLECTED basis (DESIGN §9 E1
  * "collected basis", Q11; the accountant's workbook, sheet "قواعد القيود",
- * row فاتورة عمولة, and sheet "كشف الملاك"):
+ * row فاتورة عمولة, and sheet "كشف المؤجرين"):
  *
  *   at month end, for each AGENT landlord:
  *     commission = Σ over his properties of

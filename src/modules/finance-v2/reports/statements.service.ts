@@ -259,7 +259,7 @@ export class StatementsService {
       const gross = Math.abs(amt);
       const vat = type === "commission" || type === "commission_credit" ? v?.commissionVat ?? 0 : type === "expense" ? v?.inputVat ?? 0 : 0;
       if (type === "commission" || type === "commission_credit") {
-        // The accountant's كشف الملاك shows commission before VAT and its VAT apart (signed as they move 2121).
+        // The accountant's كشف المؤجرين shows commission before VAT and its VAT apart (signed as they move 2121).
         const sv = Math.sign(amt) * Math.abs(vat);
         summary.commission_vat = (summary.commission_vat ?? 0) + sv;
         summary.commission_net = (summary.commission_net ?? 0) + amt - sv;

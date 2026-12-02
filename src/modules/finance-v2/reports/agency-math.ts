@@ -6,7 +6,7 @@
  * `node --test` runs them (agency-math.spec.ts).
  */
 
-/** The columns of «مستحقات الملاك» (R1). Every 2121 line lands in exactly one, so Σ columns = the 2121 balance. */
+/** The columns of «مستحقات المؤجرين» (R1). Every 2121 line lands in exactly one, so Σ columns = the 2121 balance. */
 export type DuesColumn = "opening" | "collected" | "expenses" | "commissions" | "paid" | "other";
 
 /** Tenant money credited to (or refunded from) the landlord: collections, refunds, deposits converted / forfeited / applied. */
