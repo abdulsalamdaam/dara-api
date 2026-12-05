@@ -91,6 +91,13 @@ const OPEN: Record<string, string> = {
   "GET /finance/v2/status": "whether the Finance v2 beta is on for the account",
   "POST /finance/v2/posting-errors/:id/retry": "capability approve|money checked inline",
   "GET /finance/v2/reports/landlord-statement": "capability view checked inline; owner tokens narrowed",
+  "GET /me/linked-accounts": "the caller's own linked accounts (scoped to the caller's group/grants)",
+  "POST /me/linked-accounts/switch": "switch only into an account the caller may act in (resolveActingAccess in the handler)",
+  "POST /me/linked-accounts/accounts": "primary account holder only (manager() in the handler refuses employees/staff/members)",
+  "DELETE /me/linked-accounts/accounts/:id": "primary account holder only (manager() in the handler)",
+  "PATCH /me/linked-accounts": "primary account holder only (manager() in the handler)",
+  "POST /me/linked-accounts/access": "primary account holder only (manager() in the handler)",
+  "DELETE /me/linked-accounts/access/:userId/:accountId": "primary account holder only (manager() in the handler)",
 };
 
 /** Routes an owner-mobile token may reach. Adding one is a deliberate act. */
