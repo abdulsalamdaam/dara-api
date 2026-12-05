@@ -211,7 +211,9 @@ describe("fv2 opening balances reach the sub-ledgers: landlords, suppliers, asse
 
   it("note 16: a cash flow from 1 January shows the opening 33,000 as cash at the beginning, never as financing", async () => {
     for (const from of ["2026-01-01", "2026-11-01"]) {
-      const cf: any = await acct.cashFlow(U, { from, to: "2026-11-30", lang: "en" });
+      // Up to today: the 500 supplier payment above is dated today (a fixed
+      // 30 Nov end dropped it once the calendar passed November).
+      const cf: any = await acct.cashFlow(U, { from, to: today, lang: "en" });
       assert.equal(cf.opening.amount, "33000.00", from);
       assert.equal(cf.opening.restricted, "6000.00", `${from}: the trust account's opening`);
       const fin = cf.sections.find((x: any) => x.key === "financing");
