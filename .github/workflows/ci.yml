@@ -96,7 +96,7 @@ jobs:
           # if you make a suite runnable in CI, or add tests, update them in the
           # same commit.
           BASELINE_SKIPPED=94   # may go DOWN
-          BASELINE_PASS=2401    # may go UP
+          BASELINE_PASS=2342    # may go UP (prod branch: the staging-only accounting specs are not here)
 
           # tee, so the full run is in the log whichever way this goes. With
           # `set -o pipefail` a failing suite fails the step here, before any
