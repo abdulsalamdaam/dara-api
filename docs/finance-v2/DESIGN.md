@@ -658,8 +658,8 @@ The template is seeded per account on first enable (§1.5) by `seedChart(user)`.
 | 1116 | نقدية في الطريق | Cash in transit | asset | 1110 | `cash_in_transit` | |
 | 1120 | الذمم المدينة | Receivables | asset | 1100 | — | G |
 | 1121 | ذمم المستأجرين | Tenant receivables | asset | 1120 | `tenant_receivable` | |
-| 1122 | ذمم المستأجرين – عقارات مُدارة لحساب الملاك | Tenant receivables – managed for landlords | asset | 1120 | `tenant_receivable_agency` | |
-| 1123 | ذمم الملاك المدينة | Due from landlords | asset | 1120 | `landlord_receivable` | |
+| 1122 | ذمم المستأجرين – عقارات مُدارة لحساب المؤجرين | Tenant receivables – managed for landlords | asset | 1120 | `tenant_receivable_agency` | |
+| 1123 | ذمم المؤجرين المدينة | Due from landlords | asset | 1120 | `landlord_receivable` | |
 | 1124 | مخصص الخسائر الائتمانية المتوقعة | Allowance for expected credit losses (contra) | asset (credit-normal) | 1120 | `ecl_allowance` | |
 | 1125 | سلف وعُهد الموظفين | Employee advances | asset | 1120 | `employee_advances` | |
 | 1126 | ذمم مدينة أخرى | Other receivables | asset | 1120 | `other_receivables` | |
@@ -689,9 +689,9 @@ The template is seeded per account on first enable (§1.5) by `seedChart(user)`.
 | 2110 | الذمم الدائنة والمستحقات | Payables and accruals | liability | 2100 | — | G |
 | 2111 | الموردون | Accounts payable – suppliers | liability | 2110 | `accounts_payable` | |
 | 2112 | مصروفات مستحقة | Accrued expenses | liability | 2110 | `accrued_expenses` | |
-| 2120 | مستحقات الملاك | Landlord balances | liability | 2100 | — | G |
-| 2121 | مستحقات الملاك – إيجارات محصّلة | Landlord payable – collected rent | liability | 2120 | `landlord_payable` | |
-| 2122 | حصة الملاك من إيجارات غير محصّلة | Landlord share of uncollected rent | liability | 2120 | `landlord_payable_uncollected` | |
+| 2120 | مستحقات المؤجرين | Landlord balances | liability | 2100 | — | G |
+| 2121 | مستحقات المؤجرين – إيجارات محصّلة | Landlord payable – collected rent | liability | 2120 | `landlord_payable` | |
+| 2122 | حصة المؤجرين من إيجارات غير محصّلة | Landlord share of uncollected rent | liability | 2120 | `landlord_payable_uncollected` | |
 | 2130 | إيرادات مقدمة | Deferred income | liability | 2100 | — | G |
 | 2131 | إيرادات إيجار مقدمة (غير مكتسبة) | Unearned rent | liability | 2130 | `unearned_rent` | |
 | 2140 | التأمينات المحتفظ بها | Deposits held | liability | 2100 | — | G |

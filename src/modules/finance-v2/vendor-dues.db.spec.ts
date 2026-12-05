@@ -179,7 +179,14 @@ describe("fv2 finding #2: supplier bills and payments in the landlord dues, cash
       lines: [{ description: "تنظيف", amount: "100", vatCategory: "S" }],
     });
     await ap.approveBill(U, user, bill.id);
-    const pay: any = await ap.createPayment(U, user, { supplierId: sup.id, paidOn: today, amount: "115", method: "cash", allocations: [{ billId: bill.id, amount: "115" }] });
+    // The landlord has nothing left in trust (all paid out above). Since the accountant's note of 27 Nov 2026
+    // (5331e4e) a landlord's bill paid without naming an account goes out of trust, where his money is 0 — refused,
+    // nothing written. The office advancing it pays from its own cash box instead.
+    const refused: any = await attempt(() => ap.createPayment(U, user, { supplierId: sup.id, paidOn: today, amount: "115", method: "cash", allocations: [{ billId: bill.id, amount: "115" }] }));
+    assert.deepEqual([refused.status, refused.body?.error, refused.body?.available, refused.body?.required], [409, "LANDLORD_TRUST_INSUFFICIENT", "0.00", "115.00"]);
+    assert.equal((await env.q(`select count(*)::int as n from supplier_payments where user_id = $1`, [U]))[0].n, 1, "nothing written");
+    const [officeBox] = await env.q(`select id from bank_accounts where user_id = $1 and kind = 'cash' and not is_trust and is_active order by id limit 1`, [U]);
+    const pay: any = await ap.createPayment(U, user, { supplierId: sup.id, paidOn: today, amount: "115", method: "cash", bankAccountId: Number(officeBox.id), allocations: [{ billId: bill.id, amount: "115" }] });
     await drain(env);
     assert.equal((await dues()).remaining, -115, "the landlord now owes the office the 115 bill");
     assertAllZero(await recon());

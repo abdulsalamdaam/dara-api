@@ -88,15 +88,14 @@ describe("Ejar import: a double click writes one contract (database)", { skip: f
       `select description, amount::text as amount, vat_enabled from payments where contract_id = $1 order by due_date, description nulls first`, [rows[0].id]);
     // One schedule: Ejar's 6 bills (39,687 each here), each split into its
     // rent and the extra Ejar bills on top, which carry no VAT (ejar.rent.ts).
-    const services = pays.rows.filter((p) => p.description === "مبالغ إضافية من إيجار");
-    const rent = pays.rows.filter((p) => p.description !== "مبالغ إضافية من إيجار");
-    assert.equal(pays.rows.length, 12, "one schedule");
-    assert.equal(rent.length, 6);
-    assert.equal(services.length, 6);
-    assert.ok(rent.every((p) => p.vat_enabled === true), "rent carries the VAT");
-    assert.ok(services.every((p) => p.amount === "3174.50" && p.vat_enabled === false), "services carry none");
+    // One schedule: Ejar's 6 bills (39,687 each here) imported as billed —
+    // nothing is split off them any more (efd74f0, 2026-11-27); the user adds
+    // any fees themselves.
+    assert.equal(pays.rows.length, 6, "one schedule");
+    assert.ok(pays.rows.every((p) => p.amount === "39687.00" && p.vat_enabled === true), "each bill as Ejar billed it, with its VAT");
+    assert.ok(!pays.rows.some((p) => p.description === "مبالغ إضافية من إيجار"), "no services row is derived");
     const sum = pays.rows.reduce((s, p) => s + Number(p.amount), 0);
-    assert.equal(Math.round(sum * 100) / 100, 6 * 39687, "rent + services = Ejar's bills");
+    assert.equal(Math.round(sum * 100) / 100, 6 * 39687, "the installments are Ejar's bills");
     assert.equal(Number(rows[0].rent), 5291.67, "rent is Ejar's 63,500 a year");
   });
 

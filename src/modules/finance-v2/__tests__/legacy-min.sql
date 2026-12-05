@@ -29,3 +29,11 @@ create table if not exists audit_logs (
   action text not null, entity text not null, entity_id text, method text not null, path text not null,
   created_at timestamptz not null default now()
 );
+-- 0088: the flag service reads the `accounting.enabled` override (accounting
+-- on request for عقاري, 95353e4).
+create table if not exists account_limit_overrides (
+  id serial primary key, account_id integer not null, limit_key text not null,
+  value integer, note text not null default '', set_by integer,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
+  unique (account_id, limit_key)
+);
