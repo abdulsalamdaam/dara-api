@@ -1,7 +1,6 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { FV2_POOL, withTx, type Fv2Pool } from "./db";
 import { AUTO_INVOICE_ERROR_TEXT } from "./auto-invoice/errors";
-import { ADMIN_HELD_FIELDS, AUTO_ACTOR } from "./auto-provision.service";
 
 export type PostingErrorsTab = "errors" | "skipped";
 
@@ -67,9 +66,7 @@ export class PostingErrorsService {
       [userId],
     );
     const autoInvoice = await this.autoInvoiceFailures(userId);
-    const ledger = await this.ledgerState(userId, Number(counts.rows[0].pending ?? 0));
     return {
-      ledger,
       tab,
       total: total.rows[0].n as number,
       counts: { ...counts.rows[0], autoInvoiceFailed: autoInvoice.total },
@@ -81,42 +78,6 @@ export class PostingErrorsService {
         state: r.status === "failed" ? "failed" : r.status === "skipped" ? "skipped" : r.blockedOn ? "blocked" : "retrying",
         message: r.lastErrorCode ? ERROR_TEXT[r.lastErrorCode] ?? ERROR_TEXT.POST_ERROR : null,
       })),
-    };
-  }
-
-  /**
-   * Why queued events are not posting (accountant note 3, 27 Nov 2026): the list used to say "every event posted"
-   * while a ledger that had never started held its whole queue. `started` false → nothing posts until the ledger is
-   * started (the first real backfill); `waiting` = pending events not yet failing, which a started ledger posts on
-   * the worker's next tick. `lastAttempt`: the latest automatic start attempt (auto-provision.service.ts) — outcome
-   * and when — so the screen can say why it did not start.
-   */
-  private async ledgerState(userId: number, pending: number) {
-    const [s] = (await this.pool.query(
-      `select fs.ledger_started_at as "startedAt",
-              (select count(*)::int from ledger_outbox o where o.user_id = fs.account_user_id and o.status = 'pending'
-                  and o.attempts = 0 and o.blocked_on is null) as waiting,
-              (select json_build_object('outcome', e.new_value->>'outcome', 'at', e.created_at)
-                 from finance_settings_events e where e.account_user_id = fs.account_user_id and e.field = 'auto_provision'
-                order by e.created_at desc, e.id desc limit 1) as "lastAttempt",
-              -- Same rule as auto-provision's candidates(): a ledger an admin reset / restored / migrated is left to the admin
-              -- unless the latest enable was automatic. Then neither the sweep nor «ابدأ الدفتر الآن» starts it.
-              (exists (select 1 from finance_settings_events h where h.account_user_id = fs.account_user_id
-                         and h.field = any($2::text[]))
-               and coalesce((select e.actor_user_id from finance_settings_events e
-                              where e.account_user_id = fs.account_user_id and e.field = 'finance_v2_enabled'
-                              order by e.created_at desc, e.id desc limit 1), -1) <> $3) as "heldByAdmin"
-         from finance_settings fs where fs.account_user_id = $1`,
-      [userId, ADMIN_HELD_FIELDS, AUTO_ACTOR],
-    )).rows;
-    return {
-      started: s?.startedAt != null,
-      /** Not started and left to Dara's admin (reset / restore / mode migration): the start button cannot start it. */
-      heldByAdmin: s?.startedAt == null && s?.heldByAdmin === true,
-      startedAt: s?.startedAt ?? null,
-      pending,
-      waiting: Number(s?.waiting ?? 0),
-      lastAttempt: s?.lastAttempt ?? null,
     };
   }
 

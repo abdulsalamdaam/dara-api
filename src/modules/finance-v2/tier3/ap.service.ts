@@ -20,7 +20,6 @@ import { BUCKETS, type Bucket } from "../reports/sub-math";
 import { langOf } from "../reports/common";
 import { apAgingOf, billLineAmounts, dueDateOf, paymentStatusOf } from "./ap-math";
 import { billEvents, supplierPaymentEvents } from "./ap-events";
-import { journalOfBill } from "./journal-bills";
 import type { VatCategory } from "../rules";
 
 type Q = Pick<Fv2Client, "query"> | Fv2Pool;
@@ -116,8 +115,6 @@ export interface BillOut {
   lines?: BillLineOut[];
   payments?: Array<{ paymentId: number; number: string; paidOn: string; amount: string; status: string }>;
   posting: { status: string; entryId: number | null; entryNo: string | null } | null;
-  /** A supplier balance from a journal line (0101): its journal entry, which is also its posting. */
-  journal: { manualJournalId: number; entryId: number; entryNo: string | null } | null;
 }
 
 export interface SupplierPaymentOut {
@@ -148,13 +145,10 @@ const BILL_SQL = `select b.*, to_char(b.bill_date,'YYYY-MM-DD') as bill_date_s, 
     to_char(b.voided_on,'YYYY-MM-DD') as voided_on_s, s.name_ar as supplier_name, s.vat_number as supplier_vat,
     coalesce((select sum(a.amount) from supplier_payment_allocations a join supplier_payments p on p.id = a.payment_id and p.user_id = a.user_id
                where a.bill_id = b.id and a.user_id = b.user_id and p.status = 'posted'), 0)::text as paid,
-    o.status as o_status, o.entry_id as o_entry, je.entry_no as o_entry_no,
-    jb.manual_journal_id as jb_mj, jb.entry_id as jb_entry, jbe.entry_no as jb_entry_no, jbe.status as jb_status
+    o.status as o_status, o.entry_id as o_entry, je.entry_no as o_entry_no
   from supplier_bills b join suppliers s on s.id = b.supplier_id and s.user_id = b.user_id
   left join ledger_outbox o on o.user_id = b.user_id and o.source_type = 'supplier_bill' and o.source_id = b.id and o.event = 'approved'
-  left join journal_entries je on je.id = o.entry_id and je.user_id = b.user_id
-  left join finance_journal_bills jb on jb.bill_id = b.id and jb.user_id = b.user_id
-  left join journal_entries jbe on jbe.id = jb.entry_id and jbe.user_id = b.user_id`;
+  left join journal_entries je on je.id = o.entry_id and je.user_id = b.user_id`;
 
 const PAYMENT_SQL = `select p.*, to_char(p.paid_on,'YYYY-MM-DD') as paid_on_s, to_char(p.voided_on,'YYYY-MM-DD') as voided_on_s, s.name_ar as supplier_name,
     o.status as o_status, o.entry_id as o_entry, je.entry_no as o_entry_no
@@ -505,10 +499,6 @@ export class ApService {
       await c.query(`select pg_advisory_xact_lock($1, $2)`, [scope, LOCK_KEYS.AP]);
       const cur = await this.lockBill(c, scope, id);
       if (cur.status === "void") throw new ConflictException({ error: "BILL_ALREADY_VOID", message: "The bill is already void" });
-      // A supplier balance from a journal line is undone by reversing its journal entry (journal-bills.ts).
-      if (await journalOfBill(c, scope, id)) {
-        throw new ConflictException({ error: "BILL_FROM_JOURNAL", message: "هذا رصيد مورد من قيد يومية؛ اعكس القيد بدلاً من إلغاء الفاتورة · This supplier balance comes from a journal entry; reverse the entry instead" });
-      }
       const paid = await c.query(
         `select 1 from supplier_payment_allocations a join supplier_payments p on p.id = a.payment_id and p.user_id = a.user_id
           where a.bill_id = $1 and a.user_id = $2 and p.status = 'posted' limit 1`, [id, scope]);
@@ -583,7 +573,7 @@ export class ApService {
     const out = await withTx(this.pool, async (c) => {
       const sup = (await c.query(`select id, is_active from suppliers where id = $1 and user_id = $2`, [supplierId, scope])).rows[0];
       if (!sup) throw new NotFoundException({ error: "SUPPLIER_NOT_FOUND", message: "Supplier not found" });
-      let bankAccountId = await this.banks.assertUsable(c, scope, body?.bankAccountId);
+      const bankAccountId = await this.banks.assertUsable(c, scope, body?.bankAccountId);
       await this.assertNotLocked(c, scope, paidOn, "payment");
       await c.query(`select pg_advisory_xact_lock($1, $2)`, [scope, LOCK_KEYS.AP]);
       const bills = (await c.query(`${BILL_SQL} where b.user_id = $1 and b.id = any($2::int[])`, [scope, allocs.map((a) => a.billId)])).rows;
@@ -602,13 +592,6 @@ export class ApService {
       // A bill the office bears (no landlord, the account holder's own, or charged to the company) is never paid from client money (trust);
       // charge_to = 'landlord' is only ever an agent landlord's (CHARGE_TO_NOT_ALLOWED at bill entry).
       if (allocs.some((a) => byId.get(a.billId!)?.charge_to !== "landlord")) await this.banks.assertNotTrustForOffice(c, scope, bankAccountId);
-      // Accountant note (27 Nov 2026): bills charged to the landlord are paid out of the landlord's money, so a payment
-      // that names no account and covers only such bills goes out of the default trust account — the settings default
-      // is the office's operating account. (charge_to = 'landlord' exists only for agent landlords in Manager mode.)
-      else if (bankAccountId == null) {
-        const t = await c.query(`select id from bank_accounts where user_id = $1 and kind = 'bank' and is_trust and is_default and is_active order by id limit 1`, [scope]);
-        if (t.rows[0]) bankAccountId = Number(t.rows[0].id);
-      }
       const number = await nextPvNumber(c, scope);
       const r = await c.query(
         `insert into supplier_payments (user_id, number, supplier_id, paid_on, amount, bank_account_id, method, reference, created_by)
@@ -951,9 +934,7 @@ export class ApService {
       paymentStatus: approved ? paymentStatusOf(total, paid) : null, overdue: approved && remaining > 0 && r.due_date_s < riyadhToday(),
       approvedAt: iso(r.approved_at), approvedBy: r.approved_by ?? null, voidedOn: r.voided_on_s ?? null, voidReason: r.void_reason ?? null,
       createdAt: iso(r.created_at)!,
-      posting: r.o_status ? { status: r.o_status, entryId: r.o_entry == null ? null : Number(r.o_entry), entryNo: r.o_entry_no ?? null }
-        : r.jb_entry != null ? { status: r.jb_status === "reversed" ? "reversed" : "posted", entryId: Number(r.jb_entry), entryNo: r.jb_entry_no ?? null } : null,
-      journal: r.jb_entry != null ? { manualJournalId: Number(r.jb_mj), entryId: Number(r.jb_entry), entryNo: r.jb_entry_no ?? null } : null,
+      posting: r.o_status ? { status: r.o_status, entryId: r.o_entry == null ? null : Number(r.o_entry), entryNo: r.o_entry_no ?? null } : null,
     };
   }
 

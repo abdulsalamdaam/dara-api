@@ -37,8 +37,6 @@ import { StatementsService } from "./reports/statements.service";
 import { ReconciliationService } from "./reports/reconciliation.service";
 import { FinanceV2AcctReportsController } from "./controllers/reports-acct.controller";
 import { AcctReportsService } from "./reports/acct-reports.service";
-import { FinanceV2AgencyReportsController } from "./controllers/reports-agency.controller"; // accountant phase 2/3: R1–R4
-import { AgencyReportsService } from "./reports/agency-reports.service"; // accountant phase 2/3: R1–R4
 import { legacyAccountingProvider } from "./reports/legacy-accounting";
 import { FinanceV2BugsController } from "./controllers/bugs.controller";
 import { FinanceV2Tier1Controller } from "./controllers/tier1.controller";
@@ -68,10 +66,6 @@ import { FinanceV2InstallmentsController } from "./controllers/installments.cont
 import { InstallmentDocsService } from "./installment-docs.service";
 import { FinanceV2AutoProvisionService } from "./auto-provision.service";
 import { ModeMigrationService } from "./mode-migration.service";
-import { FinanceV2HomeController } from "./controllers/home.controller"; // accountant phase 2: the Accounting home
-import { FinanceHomeService } from "./home/home.service";
-import { FinanceV2ScreensController } from "./controllers/screens.controller"; // accountant phase 2/3 screens
-import { Fv2ScreensService } from "./screens/screens.service"; // accountant phase 2/3 screens
 
 /**
  * Finance v2 (beta): controllers and services behind the per-account
@@ -87,13 +81,10 @@ import { Fv2ScreensService } from "./screens/screens.service"; // accountant pha
     FinanceV2BugsController, FinanceV2Tier1Controller, FinanceV2Tier2Controller, FinanceV2Tier3Controller,
     FinanceV2ControlsController,
     FinanceV2AcctReportsController,
-    FinanceV2AgencyReportsController, // accountant phase 2/3: R1–R4
     FinanceV2AutoInvoiceController,
     FinanceV2AssetsController, // fixed assets (§8.5)
     FinanceV2CommissionController,
     FinanceV2InstallmentsController, // accountant #3/#6/#7: installments screen
-    FinanceV2HomeController, // accountant phase 2: GET /finance/v2/home
-    FinanceV2ScreensController, // accountant phase 2/3: landlords, landlord page, document view, monthly close
   ],
   providers: [
     ChartService, FinanceSetupService, FinanceV2AdminService, LedgerResetService, FinanceV2Guard,
@@ -105,14 +96,11 @@ import { Fv2ScreensService } from "./screens/screens.service"; // accountant pha
     ApService, JournalExportService, FinanceSettingsService,
     ControlChecksService,
     AcctReportsService,
-    AgencyReportsService, // accountant phase 2/3: R1–R4
     AutoInvoiceService,
     AssetsService, DepreciationJobService, // fixed assets (§8.5)
     CommissionRunService, commissionIssuerProvider,
     InstallmentDocsService, // accountant #3: rent receipt from the installments screen
     FinanceV2AutoProvisionService, // on by default for plan-entitled accounts (auto-provision.service.ts)
-    FinanceHomeService, // accountant phase 2: the Accounting home
-    Fv2ScreensService, // accountant phase 2/3 screens
     ModeMigrationService, // plan transitions: automatic Owner → Manager rebuild (archived, restorable)
     // Tier 2 reminders: the ONLY sender binding is the dry run (DESIGN §8.3 b); nothing is ever sent.
     { provide: REMINDER_SENDER, useClass: DryRunReminderSender },

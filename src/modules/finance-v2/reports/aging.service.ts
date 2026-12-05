@@ -402,12 +402,9 @@ export class ArAgingService {
       for (const k of BUCKETS) tot[k] += r.b[k];
       tot.credit += r.credit;
       const c = r.contractId != null ? data.dims.get(r.contractId) : undefined;
-      // A tenant row with no tenant id (a contract whose tenant is only a name) takes the name from its items' contract
-      // (accountant 30 Nov 2026, office note 3: the row showed «—» while R4 named the same contract's tenant).
-      const named = c ?? r.items.map((it) => (it.contractId != null ? data.dims.get(it.contractId) : undefined)).find((x) => x?.tenantName);
       return {
         tenantId: r.tenantId,
-        tenantName: (r.tenantId != null ? tenants.get(r.tenantId) : null) ?? named?.tenantName ?? r.customer ?? null,
+        tenantName: (r.tenantId != null ? tenants.get(r.tenantId) : null) ?? c?.tenantName ?? r.customer ?? null,
         customerName: r.customer,
         contractId: r.contractId,
         contractNumber: c?.number ?? null,
