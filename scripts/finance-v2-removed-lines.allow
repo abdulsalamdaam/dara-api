@@ -29,3 +29,5 @@ src/modules/billing/billing.module.ts	30097fd037c767e6	VC-2 (flag off too, VAT r
 src/modules/billing/billing.module.ts	224fb7fcdfe4e123	VC-2: legacy commission line carries vatCategory S when VAT, O (out of scope) when the office is unregistered
 src/modules/billing/billing.module.ts	a6fe24ee54966f1e	VC-3 (R3): an office supply (commission, agency fee; v2 marker only) picks standard/simplified by buyer type — a company is standard without a VAT number; every other document keeps buyer-VAT
 src/modules/billing/billing.module.ts	a0e3a8b5ec31ab35	VC-3 (R3): the buyer check accepts a CR in place of the VAT number for an office supply only (eInvoiceBuyerBlockers idInsteadOfVat)
+src/modules/ejar/ejar.import-once.db.spec.ts	d4977e71aea02223	CI-1 (spec only): the double-click import expects Ejar's 6 bills as billed — no services split since efd74f0 (2026-11-27)
+src/modules/ejar/ejar.import-once.db.spec.ts	f79cb16c90ffb111	CI-1 (spec only): same, the sum message names the bills, not rent + services
