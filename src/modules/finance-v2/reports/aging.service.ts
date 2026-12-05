@@ -76,8 +76,11 @@ export interface AgingData {
   dims: Map<number, ContractDims>;
 }
 
+// A contract whose tenant is only a name (tenant_id null) is its own customer: grouping every such
+// contract under one "t:none" row listed all their arrears under the first contract's tenant name
+// (accountant, 3 Dec 2026, note 2).
 const tkey = (tenantId: number | null, contractId: number | null, by: "tenant" | "contract") =>
-  by === "contract" ? `c:${contractId ?? "none"}` : `t:${tenantId ?? "none"}`;
+  by === "contract" ? `c:${contractId ?? "none"}` : tenantId != null ? `t:${tenantId}` : `t:none:c:${contractId ?? "none"}`;
 
 @Injectable()
 export class ArAgingService {

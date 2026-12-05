@@ -346,8 +346,8 @@ describe("fv2 trust guard per landlord: never pay one landlord with another's mo
   it("the position: trust 2,700 (B's rent 2,000 + his tenant's deposit 700), the cash box 2,500; A has nothing in trust", async () => {
     assert.equal(await glBal(P, "1114"), "2700.00");
     assert.equal(await glBal(P, "1111"), "2500.00");
-    assert.deepEqual(await position(s.agent), { ownerId: s.agent, inTrust: "0.00", deposits: "0.00", payable: "0.00" });
-    assert.deepEqual(await position(B), { ownerId: B, inTrust: "2700.00", deposits: "700.00", payable: "2000.00" });
+    assert.deepEqual(await position(s.agent), { ownerId: s.agent, inTrust: "0.00", deposits: "0.00", payable: "0.00", forBills: "0.00" });
+    assert.deepEqual(await position(B), { ownerId: B, inTrust: "2700.00", deposits: "700.00", payable: "2000.00", forBills: "2000.00" });
   });
 
   it("A's dues are in the cash box, B's money in trust: A paid from trust is 409 LANDLORD_TRUST_INSUFFICIENT; nothing written", async () => {
@@ -376,7 +376,7 @@ describe("fv2 trust guard per landlord: never pay one landlord with another's mo
     const t = await transfers.create(P, user, { fromBankAccountId: cashId, toBankAccountId: trustId, amount: "1000", ownerId: s.agent });
     const [e] = await env.q(`select payload->'transfer'->>'ownerId' as o from journal_entries where id = $1`, [t.entryId]);
     assert.equal(Number(e.o), s.agent);
-    assert.deepEqual(await position(s.agent), { ownerId: s.agent, inTrust: "1000.00", deposits: "0.00", payable: "1000.00" });
+    assert.deepEqual(await position(s.agent), { ownerId: s.agent, inTrust: "1000.00", deposits: "0.00", payable: "1000.00", forBills: "1000.00" });
     refusedWith(await attempt(() => payout(s.agent, "1000.01")), "LANDLORD_TRUST_INSUFFICIENT", "1000.00", "1000.01");
     const ok: any = await payout(s.agent, "400");
     assert.ok(ok.voucherNumber);

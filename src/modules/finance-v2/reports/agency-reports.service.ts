@@ -367,11 +367,16 @@ export class AgencyReportsService {
       if (x.system_key === "commission_revenue" && docId != null && runOf.has(docId) && !seenEntryProp.has(`${x.entry_id}|${dim.p}`)) {
         seenEntryProp.add(`${x.entry_id}|${dim.p}`);
         const run = runOf.get(docId)!;
-        const d = run.detail.find((y: any) => (y.propertyId ?? null) === dim.p && !y.deferred);
-        if (d) {
+        // An entry whose commission line carries no property (one line for the landlord) takes the run's whole detail:
+        // the November row showed no property and no base (accountant, 3 Dec 2026, note 9).
+        const ds = dim.p == null
+          ? run.detail.filter((y: any) => !y.deferred)
+          : run.detail.filter((y: any) => (y.propertyId ?? null) === dim.p && !y.deferred).slice(0, 1);
+        if (ds.length) {
           const sign = toHalalas(x.amt) < 0 ? -1 : 1;
-          it.base = (it.base ?? 0) + sign * toHalalas(String(d.base));
-          it.pct = d.pct ?? it.pct;
+          it.base = (it.base ?? 0) + sign * ds.reduce((t: number, y: any) => t + toHalalas(String(y.base)), 0);
+          it.pct = ds.length === 1 ? (ds[0].pct ?? it.pct) : it.pct;
+          if (dim.p == null && it.propertyId == null && ds.length === 1 && ds[0].propertyId != null) it.propertyId = Number(ds[0].propertyId);
         }
       }
     }

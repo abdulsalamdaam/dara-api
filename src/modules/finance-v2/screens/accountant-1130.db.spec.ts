@@ -54,6 +54,7 @@ describe("fv2 accountant review 30 Nov 2026: banks in/out, trust lines, landlord
   let jq: JournalQueryService;
   let acc: Record<string, number>;
   let contractId: number;
+  let contractId2: number;
 
   const post = async (lines: any[], memo: string) => {
     const d = await mj.create(U, holder, { entryDate: today, memo, lines });
@@ -80,6 +81,11 @@ describe("fv2 accountant review 30 Nov 2026: banks in/out, trust lines, landlord
       startDate: firstOf(-1), endDate: lastOf(10), monthlyRent: "3000", paymentFrequency: "monthly", vatEnabled: false,
     });
     contractId = c.id;
+    const c2: any = await env.contracts.create(holder, {
+      unitIds: [s.unitA2], tenantId: s.tenant, tenantName: "Second Named Tenant",
+      startDate: firstOf(-1), endDate: lastOf(10), monthlyRent: "2000", paymentFrequency: "monthly", vatEnabled: false,
+    });
+    contractId2 = c2.id;
     await drain(env);
 
     // An office expense of 1,150 posted and reversed this month, then the 115 that stuck.
@@ -141,6 +147,27 @@ describe("fv2 accountant review 30 Nov 2026: banks in/out, trust lines, landlord
     const row = r.rows.find((x: any) => x.tenantId == null && x.items.some((it: any) => it.contractId === contractId));
     assert.ok(row, JSON.stringify(r.rows.map((x: any) => [x.tenantId, x.tenantName])));
     assert.equal(row.tenantName, "Synthetic Named Tenant");
+  });
+
+  it("AR aging (3 Dec 2026, note 2): two contracts whose tenant is only a name are two rows, each under its own name", async () => {
+    await env.q(`update contracts set tenant_id = null where id = any($1::int[])`, [[contractId, contractId2]]);
+    const aging = new ArAgingService(env.t.pool as any);
+    const r: any = await aging.arAging(U, { asOf: lastOf(0) });
+    const names = r.rows.filter((x: any) => x.tenantId == null).map((x: any) => x.tenantName).sort();
+    assert.deepEqual(names, ["Second Named Tenant", "Synthetic Named Tenant"]);
+  });
+
+  it("trust-available (3 Dec 2026, note 1): forBills is the landlord's money in trust held for his bills — never the tenants' deposits", async () => {
+    const { trustAvailability } = await import("../trust-guard");
+    const a: any = await trustAvailability(env.t.pool as any, U, s.agent);
+    if (!a.landlord) return; // R16 does not apply to this seed (no trust account): nothing to hold
+    assert.ok(toHalalas(a.landlord.forBills) <= toHalalas(a.landlord.inTrust) - toHalalas(a.landlord.deposits) + 1, JSON.stringify(a.landlord));
+    assert.ok(toHalalas(a.landlord.forBills) >= 0);
+  });
+
+  it("home (3 Dec 2026, note 4): the reconcile counter counts uploaded statement lines only — none uploaded, none to reconcile", async () => {
+    const h: any = await home.home(U, { lang: "ar" });
+    assert.equal(h.unreconciled.total, 0);
   });
 
   it("home: recent movements name the account each entry moved", async () => {

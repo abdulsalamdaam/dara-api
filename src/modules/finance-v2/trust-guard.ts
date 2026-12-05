@@ -459,7 +459,7 @@ export async function trustAvailability(pool: Fv2Pool, scope: number, ownerId?: 
   policy: TrustOverdrawPolicy; started: boolean;
   accounts: Array<Omit<TrustAccountAvailability, "posted" | "pending" | "available"> & { posted: string; pending: string; available: string }>;
   officeInTrust: string | null;
-  landlord: { ownerId: number; inTrust: string; deposits: string; payable: string } | null;
+  landlord: { ownerId: number; inTrust: string; deposits: string; payable: string; forBills: string } | null;
 }> {
   const c = await pool.connect();
   try {
@@ -468,7 +468,7 @@ export async function trustAvailability(pool: Fv2Pool, scope: number, ownerId?: 
     const snap = await snapshot(c as Fv2Client, scope, new Set());
     const trust = new Set(snap.trust.map((t) => Number(t.gl)));
     let officeInTrust: string | null = null;
-    let landlord: { ownerId: number; inTrust: string; deposits: string; payable: string } | null = null;
+    let landlord: { ownerId: number; inTrust: string; deposits: string; payable: string; forBills: string } | null = null;
     if (trust.size) {
       const pos = await clientMoneyPosition(c, scope, ALL);
       if (pos.applicable) {
@@ -477,7 +477,11 @@ export async function trustAvailability(pool: Fv2Pool, scope: number, ownerId?: 
         if (ownerId != null && Number.isSafeInteger(ownerId) && ownerId > 0) {
           const p = ownerPosition(pos, ownerId);
           const d = pend.byOwner.get(ownerId) ?? 0;
-          landlord = { ownerId, inTrust: fromHalalas(p.inTrust + d), deposits: fromHalalas(p.dep), payable: fromHalalas(Math.max(0, p.payable + d)) };
+          // forBills: what may pay HIS supplier bills — his money in trust held for them (his position plus his open
+          // bills, as perOwnerCaps "bills" holds a supplier payment to); never the tenants' deposits (accountant, 3 Dec 2026, note 1).
+          const openBills = pos.bills.filter((b: any) => Number(b.owner_id) === ownerId).reduce((t: number, b: any) => t + h(b.open), 0);
+          landlord = { ownerId, inTrust: fromHalalas(p.inTrust + d), deposits: fromHalalas(p.dep), payable: fromHalalas(Math.max(0, p.payable + d)),
+            forBills: fromHalalas(Math.max(0, p.inTrust - p.dep + openBills + d)) };
         }
       }
     }

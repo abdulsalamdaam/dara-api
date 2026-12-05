@@ -8,6 +8,7 @@ const DEPOSIT_DESC = "تأمين (وديعة)";
 const ADVANCE_NOTE = "إيجار مدفوع مقدماً";
 import { listQuerySchema, likeContains, parseDateBound, parseIdList } from "../../common/pagination";
 import { contractFilterSql, parseContractFilter } from "../../common/contract-filter";
+import { nextReceiptVoucherNumber } from "../../common/receipt-number";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
@@ -691,15 +692,27 @@ class PaymentsController {
     if (amount > remaining + 0.01) throw new BadRequestException(`مبلغ التحصيل يتجاوز المتبقي (${remaining.toFixed(2)})`);
 
     const collectedDate = body?.collectedDate || riyadhToday();
+    // Every collection gets its receipt voucher number (accountant, 3 Dec 2026, note 4 — approved): the same RV
+    // sequence as the advance / deposit vouchers and the invoice collections (nextReceiptVoucherNumber reads all of
+    // them, so no number repeats), taken under one per-account lock so two collections at once never share one.
+    // A number the user typed (his own paper voucher book) is kept as it is; left empty, the next RV is issued.
+    const typed = typeof body?.receiptNumber === "string" ? body.receiptNumber.trim() : "";
+    let receiptNumber: string;
+    const notes: string | null = body?.notes ?? null;
+    if (typed) receiptNumber = typed;
+    else {
+      await tx.execute(sql`select pg_advisory_xact_lock(${scopeId(user)}, -7301)`);
+      receiptNumber = await nextReceiptVoucherNumber(tx, scopeId(user));
+    }
     const [collection] = await tx.insert(paymentCollectionsTable).values({
       paymentId: id,
       userId: scopeId(user),
       amount: amount.toFixed(2),
       collectedDate,
       method: body?.method ?? null,
-      receiptNumber: body?.receiptNumber ?? null,
+      receiptNumber,
       attachmentKey: body?.attachmentKey ?? null,
-      notes: body?.notes ?? null,
+      notes,
     }).returning();
 
     const collectedAfter = round2(collectedBefore + amount);
@@ -709,7 +722,7 @@ class PaymentsController {
       paidDate: fullyPaid ? collectedDate : payment.paidDate,
       // Surface the latest evidence/receipt on the installment itself so the
       // Installments/Invoices tables keep showing one when fully collected.
-      receiptNumber: body?.receiptNumber ?? payment.receiptNumber,
+      receiptNumber,
       attachmentKey: body?.attachmentKey ?? payment.attachmentKey,
     }).where(and(eq(paymentsTable.id, id), eq(paymentsTable.userId, scopeId(user))))
       .returning();

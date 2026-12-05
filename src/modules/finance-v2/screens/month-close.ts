@@ -184,7 +184,7 @@ export async function monthClose(q: Sql, scope: number, month: string, deps: Mon
   steps.push(step({
     no: 7, key: "controls", status: failing.length === 0 ? "done" : "pending", count: failing.length,
     detail: {
-      asOf, total: ev.summary.total, passed: ev.summary.passed, failed: ev.summary.failed, warnings: ev.summary.warnings,
+      asOf, total: ev.summary.total, passed: ev.summary.passed, failed: ev.summary.failed, warnings: ev.summary.warnings, notApplicable: ev.summary.notApplicable,
       failing: failing.map((c) => ({ no: c.no, checkId: c.checkId, label: c.label, difference: c.difference })),
     },
   }));

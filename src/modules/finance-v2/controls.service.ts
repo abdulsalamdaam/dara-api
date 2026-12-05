@@ -186,7 +186,14 @@ export class ControlChecksService implements OnModuleInit, OnModuleDestroy {
   async report(scope: number, q: Record<string, any> = {}) {
     const asOf = q.asOf ? isoDate(q.asOf, "asOf") : riyadhToday();
     const ev = await this.evaluate(scope, asOf, langOf(q.lang));
-    return { ...ev, lastRun: await this.latest(scope) };
+    let lastRun = await this.latest(scope);
+    // The page checks live while the home card reads the last stored run: a run stored at night (19/20) disagreed with
+    // the page an hour later (20/20) — accountant, 3 Dec 2026, note 3. A today's view that differs is stored as a run.
+    if (asOf === riyadhToday() && (!lastRun || lastRun.asOf !== asOf || lastRun.total !== ev.summary.total
+        || lastRun.passed !== ev.summary.passed || lastRun.failed !== ev.summary.failed)) {
+      try { await this.store(this.pool, scope, asOf, "manual", ev); lastRun = await this.latest(scope); } catch { /* the report never fails on the store */ }
+    }
+    return { ...ev, lastRun };
   }
 
   // ── stored runs ─────────────────────────────────────────────────────────

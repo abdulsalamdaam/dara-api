@@ -170,10 +170,25 @@ export class FinanceHomeService {
           where pc.user_id = $1 and pc.collected_date between $2::date and $3::date and p.due_date > $4::date and p.deleted_at is null`,
         [scope, monthStart, today, monthEnd]);
       const advance = Math.min(h(adv.rows[0]?.v ?? "0"), Math.max(0, collected));
+      // The month's income statement straight from the ledger (accountant, 3 Dec 2026, عقاري 1 + 5: the home said
+      // «accrual: 5,500» under a header «revenue on collection», and 2,000 expenses against 2,115 in the income statement —
+      // the 115 is VAT that cannot be recovered, booked to 5500). Revenue and expenses are the revenue / expense
+      // accounts of the month, the closing entry excluded, so the figure is the income statement's to the riyal.
+      const pnl = await this.pool.query(
+        `select coalesce(sum(l.credit - l.debit) filter (where a.type = 'revenue'), 0)::text as rev,
+                coalesce(sum(l.debit - l.credit) filter (where a.type = 'expense'), 0)::text as exp
+           from journal_lines l join accounts a on a.id = l.account_id and a.user_id = l.user_id
+           join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+          where l.user_id = $1 and a.type in ('revenue', 'expense') and l.entry_date between $2::date and $3::date and e.origin <> 'closing'`,
+        [scope, monthStart, today]);
+      const ledgerRevenue = h(pnl.rows[0]?.rev ?? "0");
+      const ledgerExpenses = h(pnl.rows[0]?.exp ?? "0");
+      const shownExpenses = Math.max(expenses, ledgerExpenses);
       aqari = {
-        month, net: M(collected - expenses), collected: M(collected), billed: M(billed),
-        revenue: M(revenue), incomeNet: M(revenue - expenses), advance: M(advance), collectedForMonth: M(collected - advance),
-        collectionPct: billed > 0 ? Math.round((collected * 100) / billed) : null, expenses: M(expenses),
+        month, net: M(collected - shownExpenses), collected: M(collected), billed: M(billed),
+        revenue: M(ledgerRevenue || revenue), incomeNet: M((ledgerRevenue || revenue) - shownExpenses), advance: M(advance), collectedForMonth: M(collected - advance),
+        rentBasis: (await this.pool.query(`select to_jsonb(f) ->> 'rent_revenue_basis' as b from finance_settings f where f.account_user_id = $1`, [scope])).rows[0]?.b === "cash" ? "cash" : "accrual",
+        collectionPct: billed > 0 ? Math.round((collected * 100) / billed) : null, expenses: M(shownExpenses),
         occupancy: { units, leased, vacant: Math.max(0, units - leased) },
         properties: props.map((r) => ({
           propertyId: r.propertyId, name: r.propertyName, collected: r.collected, expenses: r.expenses,
@@ -236,14 +251,20 @@ export class FinanceHomeService {
     const r = await this.pool.query(
       `select b.id, coalesce(sl.n, 0)::int as statement, coalesce(jl.n, 0)::int as ledger
          from bank_accounts b
-         left join lateral (select count(*) as n from bank_statement_lines x where x.user_id = b.user_id and x.bank_account_id = b.id and x.match_status = 'unmatched') sl on true
+         left join lateral (select count(*) as n from bank_statement_lines x join bank_statements s on s.id = x.statement_id and s.user_id = x.user_id
+                            where x.user_id = b.user_id and s.bank_account_id = b.id and s.status = 'open' and x.match_status = 'unmatched') sl on true
          left join lateral (select max(st.period_to) as d from bank_statements st where st.user_id = b.user_id and st.bank_account_id = b.id and st.status = 'reconciled') last on true
          left join lateral (select count(*) as n from journal_lines l
                              where l.user_id = b.user_id and l.account_id = b.gl_account_id and (last.d is null or l.entry_date > last.d)
-                               and not exists (select 1 from bank_matches m where m.journal_line_id = l.id)) jl on true
+                               and not exists (select 1 from bank_matches m where m.journal_line_id = l.id)
+                               -- Ledger lines wait for a statement only once one was uploaded: before that the banks page shows 0
+                               -- and the home showed "14 to reconcile" (accountant, 3 Dec 2026, note 4).
+                               and exists (select 1 from bank_statements st2 where st2.user_id = b.user_id and st2.bank_account_id = b.id)) jl on true
         where b.user_id = $1 and b.is_active and b.kind = 'bank'`, [scope]);
     const byAccount = r.rows.map((x: any) => ({ bankAccountId: Number(x.id), statement: x.statement, ledger: x.ledger }));
-    return { total: byAccount.reduce((t, x) => t + x.statement + x.ledger, 0), byAccount };
+    // The count is the banks page's: uploaded statement lines still unmatched (accountant, 3 Dec 2026, note 4 — the two
+    // counters disagreed, 14 here and 0 there). The ledger side stays per account for whoever needs it.
+    return { total: byAccount.reduce((t, x) => t + x.statement, 0), ledger: byAccount.reduce((t, x) => t + x.ledger, 0), byAccount };
   }
 
   private async latestControls(scope: number) {
@@ -280,7 +301,14 @@ export class FinanceHomeService {
   private async recent(scope: number, limit: number, lang: "ar" | "en" = "ar") {
     const r = await this.pool.query(
       `select e.id::int as id, e.entry_no, to_char(e.entry_date,'YYYY-MM-DD') as d, e.memo, e.source_type, e.source_id::int as source_id,
-              sum(l.debit - l.credit)::text as amount,
+              sum(l.debit - l.credit)::text as amount, sum(l.debit)::text as moved_in,
+              -- The voucher behind an entry that carries no memo (accountant, 3 Dec 2026, note 10: payouts and collections
+              -- showed «—»; a payout did not show its PV number).
+              case e.source_type
+                when 'landlord_payout' then (select v.number from finance_payout_vouchers v where v.user_id = e.user_id and v.payout_id = e.source_id limit 1)
+                when 'payment_collection' then (select pc.receipt_number from payment_collections pc where pc.user_id = e.user_id and pc.id = e.source_id)
+                when 'supplier_payment' then (select sp.number from supplier_payments sp where sp.user_id = e.user_id and sp.id = e.source_id)
+              end as voucher_no,
               bool_or(l.account_id in (select gl_account_id from bank_accounts where user_id = $1 and is_trust)) as trust,
               -- The cash / bank account(s) the entry actually moved (accountant 30 Nov 2026, office note 4: a payment from
               -- the cash box was labelled «بنك المكتب»).
@@ -294,13 +322,29 @@ export class FinanceHomeService {
         where e.user_id = $1 and e.status = 'posted'
           and l.account_id in (select gl_account_id from bank_accounts where user_id = $1 and gl_account_id is not null)
         group by e.id order by e.entry_date desc, e.id desc limit ${Math.max(1, Math.min(limit, 20))}`, [scope]);
-    return r.rows.map((x: any) => ({
-      entryId: x.id, entryNo: x.entry_no, documentNumber: x.doc_no ?? null, date: x.d, memo: x.memo ?? null,
-      sourceType: x.source_type, sourceId: x.source_id, amount: M(h(x.amount)), account: x.trust ? "trust" : "office",
+    const ar = lang !== "en";
+    const fallback = (x: any): string | null => {
+      const v = x.voucher_no ? String(x.voucher_no) : null;
+      switch (x.source_type) {
+        case "landlord_payout": return [v && (ar ? `سند صرف ${v}` : `Payment voucher ${v}`), ar ? "تحويل للمؤجر" : "Payout to landlord"].filter(Boolean).join(" · ");
+        case "payment_collection": return [v && (ar ? `سند قبض ${v}` : `Receipt ${v}`), x.doc_no && (ar ? `فاتورة ${x.doc_no}` : `invoice ${x.doc_no}`), ar ? "تحصيل" : "Collection"].filter(Boolean).join(" · ");
+        case "supplier_payment": return [v && (ar ? `سند صرف ${v}` : `Payment voucher ${v}`), ar ? "سداد مورد" : "Supplier payment"].filter(Boolean).join(" · ");
+        default: return null;
+      }
+    };
+    return r.rows.map((x: any) => {
+      const net = h(x.amount);
+      const accts = Array.isArray(x.accounts) ? x.accounts : [];
+      // A transfer between two of the account's own banks nets to 0 across them: show the amount moved (note 8).
+      const transfer = net === 0 && accts.length > 1;
+      return {
+      entryId: x.id, entryNo: x.entry_no, documentNumber: x.doc_no ?? x.voucher_no ?? null, date: x.d, memo: x.memo ?? fallback(x),
+      sourceType: x.source_type, sourceId: x.source_id, amount: M(transfer ? h(x.moved_in) : net), transfer, account: x.trust ? "trust" : "office",
       accounts: (Array.isArray(x.accounts) ? x.accounts : []).map((b: any) => ({
         id: Number(b.id), kind: b.kind as "bank" | "cash", isTrust: b.isTrust === true, name: (lang === "en" ? b.nameEn || b.nameAr : b.nameAr) ?? null,
       })),
-    }));
+    };
+    });
   }
 }
 
