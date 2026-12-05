@@ -41,6 +41,7 @@ CREATE TABLE "users" (
 	"token_version" integer DEFAULT 0 NOT NULL,
 	"mobile_token_version" integer DEFAULT 0 NOT NULL,
 	"mobile_last_login_at" timestamp with time zone,
+	"due_email_enabled" boolean DEFAULT true NOT NULL,
 	"email_verified" boolean DEFAULT false NOT NULL,
 	"email_verified_at" timestamp with time zone,
 	"email_verify_token_hash" text,
@@ -48,6 +49,7 @@ CREATE TABLE "users" (
 	"owner_user_id" integer,
 	"company_id" integer,
 	"role_id" integer,
+	"account_group_id" integer,
 	"package_plan" text DEFAULT 'broker' NOT NULL,
 	"user_type" text DEFAULT 'individual' NOT NULL,
 	"onboarded_at" timestamp with time zone,
@@ -60,6 +62,11 @@ CREATE TABLE "users" (
 	"trial_consumed_at" timestamp with time zone,
 	"desired_package_plan" text,
 	"desired_billing_cycle" text,
+	"auto_renew" boolean DEFAULT false NOT NULL,
+	"default_payment_method_id" integer,
+	"next_billing_at" timestamp with time zone,
+	"billing_state" text DEFAULT 'ok' NOT NULL,
+	"billing_failed_attempts" integer DEFAULT 0 NOT NULL,
 	"deleted_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -186,6 +193,7 @@ CREATE TABLE "properties" (
 	"owner_id" integer,
 	"amenities_data" text,
 	"notes" text,
+	"branch_name" text,
 	"image_key" text,
 	"images" jsonb,
 	"is_draft" boolean DEFAULT false NOT NULL,
@@ -783,6 +791,22 @@ CREATE TABLE "subscription_payments" (
 	"kind" text DEFAULT 'subscription' NOT NULL,
 	"addon_id" integer,
 	"description" text,
+	"charge_type" text DEFAULT 'invoice' NOT NULL,
+	"payment_method_id" integer,
+	"renewal_of" timestamp with time zone,
+	"moyasar_given_id" text,
+	"attempt" integer DEFAULT 0 NOT NULL,
+	"failure_reason" text,
+	"receipt_key" text,
+	"receipt_name" text,
+	"receipt_type" text,
+	"receipt_uploaded_at" timestamp with time zone,
+	"reviewed_by" integer,
+	"reviewed_at" timestamp with time zone,
+	"review_note" text,
+	"gateway" text DEFAULT 'moyasar' NOT NULL,
+	"gateway_ref" text,
+	"gateway_invoice_id" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -975,6 +999,17 @@ CREATE TABLE "news_sources" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE "rental_offer_sends" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"offer_id" integer NOT NULL,
+	"user_id" integer NOT NULL,
+	"sent_by" integer,
+	"to_email" text NOT NULL,
+	"client_name" text,
+	"message" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
 CREATE TABLE "rental_offers" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"user_id" integer NOT NULL,
@@ -1069,6 +1104,48 @@ CREATE TABLE "account_limit_overrides" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 
+CREATE TABLE "account_access" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"group_id" integer NOT NULL,
+	"user_id" integer NOT NULL,
+	"account_id" integer NOT NULL,
+	"role_id" integer NOT NULL,
+	"granted_by" integer,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "account_groups" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"primary_user_id" integer NOT NULL,
+	"name" text,
+	"billing_mode" text DEFAULT 'separate' NOT NULL,
+	"extra_account_price_yearly" numeric(12, 2),
+	"member_prices" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
+CREATE TABLE "payment_methods" (
+	"id" serial PRIMARY KEY NOT NULL,
+	"user_id" integer NOT NULL,
+	"moyasar_token_id" text NOT NULL,
+	"type" text DEFAULT 'card' NOT NULL,
+	"brand" text,
+	"last4" text,
+	"exp_month" integer,
+	"exp_year" integer,
+	"name" text,
+	"status" text DEFAULT 'initiated' NOT NULL,
+	"is_default" boolean DEFAULT false NOT NULL,
+	"live" boolean,
+	"deleted_at" timestamp with time zone,
+	"gateway" text DEFAULT 'moyasar' NOT NULL,
+	"gateway_ref" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+
 ALTER TABLE "login_logs" ADD CONSTRAINT "login_logs_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE set null ON UPDATE no action;
 ALTER TABLE "deeds" ADD CONSTRAINT "deeds_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "deeds" ADD CONSTRAINT "deeds_owner_id_owners_id_fk" FOREIGN KEY ("owner_id") REFERENCES "owners"("id") ON DELETE set null ON UPDATE no action;
@@ -1114,6 +1191,8 @@ ALTER TABLE "subscription_payments" ADD CONSTRAINT "subscription_payments_user_i
 ALTER TABLE "ejar_lookups" ADD CONSTRAINT "ejar_lookups_account_id_users_id_fk" FOREIGN KEY ("account_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "news_items" ADD CONSTRAINT "news_items_source_id_news_sources_id_fk" FOREIGN KEY ("source_id") REFERENCES "news_sources"("id") ON DELETE set null ON UPDATE no action;
 ALTER TABLE "news_items" ADD CONSTRAINT "news_items_run_id_news_job_runs_id_fk" FOREIGN KEY ("run_id") REFERENCES "news_job_runs"("id") ON DELETE set null ON UPDATE no action;
+ALTER TABLE "rental_offer_sends" ADD CONSTRAINT "rental_offer_sends_offer_id_rental_offers_id_fk" FOREIGN KEY ("offer_id") REFERENCES "rental_offers"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "rental_offer_sends" ADD CONSTRAINT "rental_offer_sends_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "rental_offers" ADD CONSTRAINT "rental_offers_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "rental_offers" ADD CONSTRAINT "rental_offers_unit_id_units_id_fk" FOREIGN KEY ("unit_id") REFERENCES "units"("id") ON DELETE set null ON UPDATE no action;
 ALTER TABLE "rental_offers" ADD CONSTRAINT "rental_offers_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "properties"("id") ON DELETE set null ON UPDATE no action;
@@ -1121,6 +1200,12 @@ ALTER TABLE "account_limit_addons" ADD CONSTRAINT "account_limit_addons_account_
 ALTER TABLE "account_limit_addons" ADD CONSTRAINT "account_limit_addons_payment_id_subscription_payments_id_fk" FOREIGN KEY ("payment_id") REFERENCES "subscription_payments"("id") ON DELETE set null ON UPDATE no action;
 ALTER TABLE "account_limit_events" ADD CONSTRAINT "account_limit_events_account_id_users_id_fk" FOREIGN KEY ("account_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 ALTER TABLE "account_limit_overrides" ADD CONSTRAINT "account_limit_overrides_account_id_users_id_fk" FOREIGN KEY ("account_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "account_access" ADD CONSTRAINT "account_access_group_id_account_groups_id_fk" FOREIGN KEY ("group_id") REFERENCES "account_groups"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "account_access" ADD CONSTRAINT "account_access_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "account_access" ADD CONSTRAINT "account_access_account_id_users_id_fk" FOREIGN KEY ("account_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "account_access" ADD CONSTRAINT "account_access_role_id_roles_id_fk" FOREIGN KEY ("role_id") REFERENCES "roles"("id") ON DELETE no action ON UPDATE no action;
+ALTER TABLE "account_groups" ADD CONSTRAINT "account_groups_primary_user_id_users_id_fk" FOREIGN KEY ("primary_user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
+ALTER TABLE "payment_methods" ADD CONSTRAINT "payment_methods_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE cascade ON UPDATE no action;
 CREATE UNIQUE INDEX "users_email_lower_unique" ON "users" USING btree (lower("email"));
 CREATE INDEX "companies_vat_idx" ON "companies" USING btree ("vat_number");
 CREATE UNIQUE INDEX "roles_key_company_uniq" ON "roles" USING btree ("key","company_id");
@@ -1161,3 +1246,6 @@ CREATE UNIQUE INDEX "rental_offers_user_number_uniq" ON "rental_offers" USING bt
 CREATE INDEX "account_limit_addons_account_key_status_idx" ON "account_limit_addons" USING btree ("account_id","limit_key","status");
 CREATE INDEX "account_limit_events_account_created_idx" ON "account_limit_events" USING btree ("account_id","created_at" desc);
 CREATE UNIQUE INDEX "account_limit_overrides_account_key_uniq" ON "account_limit_overrides" USING btree ("account_id","limit_key");
+CREATE UNIQUE INDEX "account_access_user_account_uniq" ON "account_access" USING btree ("user_id","account_id");
+CREATE INDEX "account_access_account_idx" ON "account_access" USING btree ("account_id");
+CREATE UNIQUE INDEX "account_groups_primary_uniq" ON "account_groups" USING btree ("primary_user_id");

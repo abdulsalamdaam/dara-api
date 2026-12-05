@@ -72,7 +72,7 @@ describe("account limits — LimitsService (real Postgres)", { skip: fv2DbSkip }
 
   it("GET: the package alone, with the contract's shape", async () => {
     const v = await ctl.view(BASIC);
-    assert.deepEqual(Object.keys(v).sort(), ["addons", "ejar", "events", "limits", "overrides"]);
+    assert.deepEqual(Object.keys(v).sort(), ["accounting", "addons", "ejar", "events", "limits", "overrides"]);
     assert.deepEqual(lim(v, "users"), {
       key: "users", base: 2, override: null, addons: 0, effective: 2, used: 2, remaining: 0, over: false, window: "none", resetsAt: null,
     });
@@ -80,6 +80,8 @@ describe("account limits — LimitsService (real Postgres)", { skip: fv2DbSkip }
     assert.equal(lim(v, "ejar_lookups").base, 90);
     assert.equal(lim(v, "ejar_lookups").window, "period");
     assert.deepEqual(v.ejar, { mode: "default", envMode: "all", effective: true });
+    // accounting on request (95353e4): عقاري (basic) does not include it but may be granted it.
+    assert.deepEqual(v.accounting, { planIncludes: false, grantable: true, granted: false, effective: false });
     assert.deepEqual(v.overrides, []);
     assert.deepEqual(v.events, []);
   });
