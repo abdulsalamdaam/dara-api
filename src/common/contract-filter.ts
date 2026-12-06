@@ -66,13 +66,19 @@ const idList = (ids: number[]) => sql.join(ids.map((i) => sql`${i}`), sql`, `);
  * bare name would bind to contract_units.contract_id — a condition that is
  * always true.
  */
-export function contractFilterSql(f: ContractFilter, uid: number, contractId: SQL | unknown): SQL {
+export function contractFilterSql(f: ContractFilter, uid: number, contractId: SQL | unknown, opts?: { tenantId?: SQL | unknown }): SQL {
   if (f.none) return sql`false`;
   const parts: SQL[] = [];
   if (f.contractIds) parts.push(sql`${contractId} in (${idList(f.contractIds)})`);
   if (f.tenantIds) {
-    parts.push(sql`${contractId} in (select cf_c.id from contracts cf_c where cf_c.user_id = ${uid}
-      and cf_c.tenant_id in (${idList(f.tenantIds)}))`);
+    const viaContract = sql`${contractId} in (select cf_c.id from contracts cf_c where cf_c.user_id = ${uid}
+      and cf_c.tenant_id in (${idList(f.tenantIds)}))`;
+    // A document with its own tenant column (an invoice) also matches on that,
+    // so a free invoice raised to a tenant with no contract is found by the
+    // tenant filter (QA (5), 6 Dec 2026). Rows are already scoped to the account.
+    parts.push(opts?.tenantId !== undefined
+      ? sql`(${viaContract} or ${opts.tenantId} in (${idList(f.tenantIds)}))`
+      : viaContract);
   }
   if (f.propertyIds || f.unitIds || f.ownerIds) {
     const link: SQL[] = [sql`cf_p.user_id = ${uid}`];

@@ -374,7 +374,7 @@ class SimpleInvoicesController {
     // `contractIds=0`, which the portal sends when nothing matches — returns
     // no rows; it used to be dropped, and the tab showed every document.
     const cf = parseContractFilter(rawQuery);
-    const cfCond = cf ? contractFilterSql(cf, scopeId(user), simpleInvoicesTable.contractId) : undefined;
+    const cfCond = cf ? contractFilterSql(cf, scopeId(user), simpleInvoicesTable.contractId, { tenantId: simpleInvoicesTable.tenantId }) : undefined;
     const base = and(eq(simpleInvoicesTable.userId, scopeId(user)), isNull(simpleInvoicesTable.deletedAt));
     const conds = [base];
     if (types) conds.push(inArray(simpleInvoicesTable.type, types as any) as any);
@@ -404,11 +404,26 @@ class SimpleInvoicesController {
     // both wrong past that page — "awaiting collection" in particular was a ten
     // page walk that still showed "N+".
     const flag = (v: unknown) => v === true || v === "true";
+    // finance-v2: R4-3 — not when every installment behind it is already paid (collected another way, e.g. a voucher)
+    const behind = (a: string) => sql`(${sql.raw(a)}.id = ${simpleInvoicesTable.paymentId} or coalesce(${simpleInvoicesTable.paymentIds}, '[]'::jsonb) @> jsonb_build_array(${sql.raw(a)}.id))`;
+    // Approved, part of it received, not paid in full (QA (5), 6 Dec 2026: the
+    // status filter had only draft / approved, so «محصلة جزئياً» rows could not
+    // be listed). Not "awaiting" below (something was received) and not stamped paid.
+    // Money received against it: its own collections, or a collection on an
+    // installment behind it.
+    const someCollected = sql`(exists (select 1 from payment_collections pcx where pcx.user_id = ${simpleInvoicesTable.userId} and pcx.invoice_id = ${simpleInvoicesTable.id})
+      or exists (select 1 from payment_collections pcy join payments py on py.id = pcy.payment_id and py.user_id = pcy.user_id
+                  where pcy.user_id = ${simpleInvoicesTable.userId} and py.deleted_at is null and ${behind("py")}))`;
+    if (flag(rawQuery?.partiallyCollected)) {
+      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), someCollected) as any);
+    }
+    // Approved with nothing received at all (the portal's «معتمدة» status pick).
+    if (flag(rawQuery?.nothingCollected)) {
+      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), sql`not ${someCollected}`) as any);
+    }
     // Approved but no money against it yet.
     if (flag(rawQuery?.awaitingCollection)) {
       conds.push(eq(simpleInvoicesTable.status, "confirmed") as any);
-      // finance-v2: R4-3 — not when every installment behind it is already paid (collected another way, e.g. a voucher)
-      const behind = (a: string) => sql`(${sql.raw(a)}.id = ${simpleInvoicesTable.paymentId} or coalesce(${simpleInvoicesTable.paymentIds}, '[]'::jsonb) @> jsonb_build_array(${sql.raw(a)}.id))`;
       const notYetCollected = and(
         isNull(simpleInvoicesTable.paidDate),
         isNull(simpleInvoicesTable.receiptNumber),

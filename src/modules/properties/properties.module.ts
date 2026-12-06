@@ -302,11 +302,17 @@ class PropertiesController {
 
     const data = rows.map(({ property: prop, deedNumber, deedType }) => {
       const units = unitsByProperty.get(prop.id) ?? [];
-      const totalUnits = prop.totalUnits || units.length || 0;
+      // QA (5), 6 Dec 2026: the card said 50 units for a tower with 4 registered
+      // ones — `totalUnits` is the figure typed when the property was added (or
+      // read from Ejar), not the units in the system. The card now shows the
+      // registered count and occupancy is rented / registered; the typed figure
+      // stays in `totalUnits` and is shown beside it when it differs.
+      const registeredUnits = units.length;
+      const base = registeredUnits || prop.totalUnits || 0;
       const rentedUnits = units.filter((u) => u.status === "rented").length;
-      const occupancyRate = totalUnits > 0 ? Math.round((rentedUnits / totalUnits) * 100) : 0;
+      const occupancyRate = base > 0 ? Math.round((rentedUnits / base) * 100) : 0;
       const effectiveDeedNumber = deedNumber ?? prop.deedNumber ?? null;
-      return { ...prop, occupancyRate, rentedUnits, linkedDeedNumber: deedNumber, linkedDeedType: deedType, effectiveDeedNumber };
+      return { ...prop, registeredUnits, occupancyRate, rentedUnits, linkedDeedNumber: deedNumber, linkedDeedType: deedType, effectiveDeedNumber };
     });
 
     await attachLookupLabels(this.db, data, PROPERTY_LOOKUP_SPEC);
