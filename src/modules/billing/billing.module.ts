@@ -414,12 +414,17 @@ class SimpleInvoicesController {
     const someCollected = sql`(exists (select 1 from payment_collections pcx where pcx.user_id = ${simpleInvoicesTable.userId} and pcx.invoice_id = ${simpleInvoicesTable.id})
       or exists (select 1 from payment_collections pcy join payments py on py.id = pcy.payment_id and py.user_id = pcy.user_id
                   where pcy.user_id = ${simpleInvoicesTable.userId} and py.deleted_at is null and ${behind("py")}))`;
+    // finance-v2: R4-3 — a confirmed commission is settled from the landlord's
+    // dues at approval, so the list shows it collected; the filters agree.
+    const wantsCollectState = flag(rawQuery?.partiallyCollected) || flag(rawQuery?.nothingCollected) || flag(rawQuery?.fullyCollected);
+    const byDues = wantsCollectState && (await this.fv2h?.resolve(scopeId(user))) === true
+      ? sql`coalesce(${simpleInvoicesTable.kind}, '') = 'commission'` : sql`false`;
     if (flag(rawQuery?.partiallyCollected)) {
-      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), someCollected) as any);
+      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), someCollected, sql`not ${byDues}`) as any);
     }
     // Approved with nothing received at all (the portal's «معتمدة» status pick).
     if (flag(rawQuery?.nothingCollected)) {
-      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), sql`not ${someCollected}`) as any);
+      conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), isNull(simpleInvoicesTable.paidDate), sql`not ${someCollected}`, sql`not ${byDues}`) as any);
     }
     // Approved but no money against it yet.
     if (flag(rawQuery?.awaitingCollection)) {
@@ -450,6 +455,8 @@ class SimpleInvoicesController {
     }
     // Money actually received against it.
     if (flag(rawQuery?.collected)) conds.push(isNotNull(simpleInvoicesTable.paidDate) as any);
+    // The portal's «محصّلة» status pick: stamped paid, or a commission settled from dues.
+    if (flag(rawQuery?.fullyCollected)) conds.push(and(eq(simpleInvoicesTable.status, "confirmed"), or(isNotNull(simpleInvoicesTable.paidDate), byDues)) as any);
     // Documents with no installment behind them — a commission or a one-off.
     if (flag(rawQuery?.withoutInstallment)) conds.push(isNull(simpleInvoicesTable.paymentId) as any);
     // Carries a receipt voucher number.
