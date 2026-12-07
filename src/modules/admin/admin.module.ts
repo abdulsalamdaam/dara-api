@@ -1156,7 +1156,7 @@ class AdminController {
    *
    * Every package now ships with a free trial, so approval GRANTS by default
    * rather than sending the account straight to the paywall — the length comes
-   * from the platform trial policy (14 days out of the box, editable at
+   * from the platform trial policy (30 days out of the box, editable at
    * `PATCH /admin/settings/trial`).
    *
    * Three outcomes, in precedence order:

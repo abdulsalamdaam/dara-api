@@ -28,7 +28,7 @@ describe("normalizeTrialDays", () => {
   it("accepts both ends of the 1..365 range", () => {
     assert.equal(normalizeTrialDays(1), 1);
     assert.equal(normalizeTrialDays(365), 365);
-    assert.equal(normalizeTrialDays(DEFAULT_TRIAL_DAYS), 14);
+    assert.equal(normalizeTrialDays(DEFAULT_TRIAL_DAYS), 30);
   });
 
   it("floors a fractional length rather than storing a partial day", () => {
@@ -55,9 +55,9 @@ describe("normalizeTrialDays", () => {
  * every one of these has to yield a usable object instead of throwing.
  */
 describe("coerceTrialSettings", () => {
-  it("defaults to 14 days, enabled", () => {
-    assert.deepEqual(coerceTrialSettings(null), { days: 14, enabled: true });
-    assert.equal(DEFAULT_TRIAL_DAYS, 14);
+  it("defaults to 30 days, enabled", () => {
+    assert.deepEqual(coerceTrialSettings(null), { days: 30, enabled: true });
+    assert.equal(DEFAULT_TRIAL_DAYS, 30);
   });
 
   it("survives every shape a bad or absent row can take", () => {
@@ -72,7 +72,7 @@ describe("coerceTrialSettings", () => {
   it("never throws on a stored value past the ceiling", () => {
     // The ceiling is a request-validation rule. A row that somehow holds 9999
     // must degrade to the default, not 500 every approval from then on.
-    assert.deepEqual(coerceTrialSettings({ days: 9999, enabled: true }), { days: 14, enabled: true });
+    assert.deepEqual(coerceTrialSettings({ days: 9999, enabled: true }), { days: 30, enabled: true });
   });
 
   it("keeps a valid stored setting verbatim, including a disabled trial", () => {
@@ -84,7 +84,7 @@ describe("coerceTrialSettings", () => {
 
   it("fills in each half independently", () => {
     assert.deepEqual(coerceTrialSettings({ days: 7 }), { days: 7, enabled: true });
-    assert.deepEqual(coerceTrialSettings({ enabled: false }), { days: 14, enabled: false });
+    assert.deepEqual(coerceTrialSettings({ enabled: false }), { days: 30, enabled: false });
   });
 
   it("stores under a stable key — changing it silently resets every deployment's setting", () => {

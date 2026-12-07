@@ -7,9 +7,10 @@
  *  - account `disabled` always blocks (403 `ejar_disabled_for_account`).
  *  - account `enabled` lets the account through `EJAR_ACCESS=allowlist`.
  *  - account `default` (no row) follows `EJAR_ACCESS` as before.
- *  - an account on its free trial is blocked (403 `ejar_trial`) whatever the
- *    switch says: Ejar is a paid-subscription feature. Paying clears the
- *    trial flag, which opens it.
+ *  - an account on an ACTIVE free trial gets Ejar like a paying one, capped
+ *    at TRIAL_EJAR_LOOKUPS lookups (common/trial.ts; ClickUp z8rctf2m7k,
+ *    7 Dec 2026 — before that, trials were blocked with 403 `ejar_trial`).
+ *    An expired trial follows the switch, like any lapsed account.
  *  - an account with an active PAID subscription (not a trial, not in grace)
  *    and no switch row counts as `enabled`: Ejar is on by default for paying
  *    customers, so it gets through `EJAR_ACCESS=allowlist` without an admin.
@@ -102,21 +103,22 @@ export async function accountSubscriptionState(db: Drizzle, accountId: number, n
     .where(eq(usersTable.id, accountId))
     .limit(1);
   if (!row) return "other";
-  if (row.trial) return "trial";
-  const sub = deriveSubscription({ storedStatus: row.status, subscriptionEndsAt: row.endsAt, isTrial: false, now });
-  return sub.status === "active" ? "paid" : "other";
+  const sub = deriveSubscription({ storedStatus: row.status, subscriptionEndsAt: row.endsAt, isTrial: !!row.trial, now });
+  if (sub.status !== "active") return "other";
+  return row.trial ? "trial" : "paid";
 }
 
 /**
  * The switch combined with the subscription: what the access rule is applied
- * to. Admin `disabled` always wins; then the trial; then an active paid
- * subscription turns the default on.
+ * to. Admin `disabled` always wins; then an active trial or an active paid
+ * subscription turns Ejar on (the trial's lookups are capped by its quota).
+ * `trial` is no longer returned; the mode and the `ejar_trial` code stay so
+ * older clients still read.
  */
 export function ejarAccessModeOf(mode: EjarAccountMode, sub: EjarSubscriptionState | boolean): EjarAccessMode {
   const state: EjarSubscriptionState = sub === true ? "trial" : sub === false ? "other" : sub;
   if (mode === "disabled") return "disabled";
-  if (state === "trial") return "trial";
-  if (state === "paid") return "enabled";
+  if (state === "trial" || state === "paid") return "enabled";
   return mode;
 }
 

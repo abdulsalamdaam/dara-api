@@ -215,6 +215,7 @@ export class DrizzleEjarLookupStore implements EjarLookupStore {
       .select({
         packagePlan: usersTable.packagePlan, billingCycle: usersTable.billingCycle,
         subscriptionStartedAt: usersTable.subscriptionStartedAt, subscriptionEndsAt: usersTable.subscriptionEndsAt,
+        subscriptionIsTrial: usersTable.subscriptionIsTrial,
       })
       .from(usersTable)
       .where(eq(usersTable.id, accountId))
