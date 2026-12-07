@@ -1503,6 +1503,16 @@ class SimpleInvoicesController {
           notes: body?.notes ?? `سند قبض ${voucher}`,
         } as any);
       }
+    } else if (voucherKind === "receipt") {
+      // A receipt voucher on a contract with no installment picked (accountant round 3, 7 Dec 2026, note 6:
+      // RV-000005 for 100 counted in «إجمالي المحصّل» but never reached the ledger, because nothing recorded the
+      // money). The cash arrived, so it is recorded as one standalone collection: E03 posts it like any other money
+      // received on the contract (Dr bank / Cr the tenant's balance). A deposit voucher posts itself (E09).
+      await this.db.insert(paymentCollectionsTable).values({
+        paymentId: null, userId: uid, amount: amount.toFixed(2), collectedDate: paidDate,
+        method, receiptNumber: voucher, invoiceId: doc.id, attachmentKey,
+        notes: body?.notes ?? `سند قبض ${voucher}`,
+      } as any);
     }
     await this.fv2h?.voucherIssued({ fv2, userId: uid }, doc.id, { bankAccountId: body?.bankAccountId }); // finance-v2: tier 1 "received into"
     return doc;

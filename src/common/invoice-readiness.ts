@@ -39,6 +39,12 @@ export interface InvoiceBlocker {
   missing: string[];
   /** Where the user should be sent to fix it. */
   action: "edit_tenant" | "edit_landlord" | "zatca_settings" | "edit_contract" | "edit_document";
+  /**
+   * `seller`: this record is the document's ISSUER (its own VAT number is missing), not the landlord as a party.
+   * The UI labels it «جهة الإصدار» (accountant round 3, 7 Dec 2026, note 11: the office's own invoice to a landlord
+   * said «المؤجر — المكتب»). Absent = the entity's usual role.
+   */
+  role?: "seller";
 }
 
 /**
@@ -249,7 +255,7 @@ async function sellerVatBlocker(
       .limit(1);
     // No row at all is reported by the ZATCA blocker, not twice over here.
     return creds && blank(creds.vat)
-      ? { entity: "landlord", id: null, name: null, missing: ["vatNumber"], action: "zatca_settings" }
+      ? { entity: "landlord", id: null, name: null, missing: ["vatNumber"], action: "zatca_settings", role: "seller" }
       : null;
   }
   const [owner] = await db
@@ -258,7 +264,7 @@ async function sellerVatBlocker(
     .where(and(eq(ownersTable.id, ownerId), eq(ownersTable.userId, userId), isNull(ownersTable.deletedAt)))
     .limit(1);
   if (!owner || !blank(owner.taxNumber)) return null;
-  return { entity: "landlord", id: owner.id, name: owner.name, missing: ["vatNumber"], action: "edit_landlord" };
+  return { entity: "landlord", id: owner.id, name: owner.name, missing: ["vatNumber"], action: "edit_landlord", role: "seller" };
 }
 
 /** Load the seller's credentials row and report it as a blocker if unusable. */

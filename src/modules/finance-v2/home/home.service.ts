@@ -8,6 +8,7 @@ import { h, langOf, namesOf, settingsOf } from "../reports/common";
 import { clientMoneyPosition } from "../client-money";
 import { expectedCommission } from "../commission-run";
 import { sqlOf } from "../hooks/sql";
+import { installmentNature } from "../hooks/classify";
 import { ArAgingService, type AgingItem } from "../reports/aging.service";
 import { AcctReportsService } from "../reports/acct-reports.service";
 import { BankAccountsService } from "../tier1/bank-accounts.service";
@@ -184,15 +185,34 @@ export class FinanceHomeService {
       const ledgerRevenue = h(pnl.rows[0]?.rev ?? "0");
       const ledgerExpenses = h(pnl.rows[0]?.exp ?? "0");
       const shownExpenses = Math.max(expenses, ledgerExpenses);
+      // Accountant round 3 (7 Dec 2026, عقاري 1 + 5 — the same card asked about in rounds 1 and 2): the cards mixed
+      // three definitions (cash received this month 2,500 / 20%, the income statement 5,500, the invoice's 7,500 / 60%).
+      // Now: «صافي الشهر» IS the income statement (ledger revenue − expenses); «إيجار محصّل» is what was paid toward
+      // THIS month's dues whatever day it was paid (so December's installment paid on 30 Nov counts in December, like
+      // the invoice and the revenue), with the part paid before the month named; properties use the ledger too.
+      const dues = await this.pool.query(
+        `select p.description, pc.amount::text as amount, (pc.collected_date < $2::date) as early
+           from payment_collections pc join payments p on p.id = pc.payment_id and p.user_id = pc.user_id
+          where pc.user_id = $1 and p.deleted_at is null and p.due_date between $2::date and $3::date and pc.collected_date <= $4::date`,
+        [scope, monthStart, monthEnd, today]);
+      let paidForDues = 0, paidEarly = 0;
+      for (const r of dues.rows as Array<{ description: string | null; amount: string; early: boolean }>) {
+        if (installmentNature(r.description) === "deposit") continue;
+        paidForDues += h(r.amount);
+        if (r.early) paidEarly += h(r.amount);
+      }
+      const monthRevenue = ledgerRevenue || revenue;
       aqari = {
-        month, net: M(collected - shownExpenses), collected: M(collected), billed: M(billed),
+        month, net: M(monthRevenue - shownExpenses), collected: M(collected), billed: M(billed),
+        paidForDues: M(paidForDues), paidEarly: M(paidEarly), cashIn: M(collected),
+        duesPct: billed > 0 ? Math.round((paidForDues * 100) / billed) : null,
         revenue: M(ledgerRevenue || revenue), incomeNet: M((ledgerRevenue || revenue) - shownExpenses), advance: M(advance), collectedForMonth: M(collected - advance),
         rentBasis: (await this.pool.query(`select to_jsonb(f) ->> 'rent_revenue_basis' as b from finance_settings f where f.account_user_id = $1`, [scope])).rows[0]?.b === "cash" ? "cash" : "accrual",
         collectionPct: billed > 0 ? Math.round((collected * 100) / billed) : null, expenses: M(shownExpenses),
         occupancy: { units, leased, vacant: Math.max(0, units - leased) },
         properties: props.map((r) => ({
-          propertyId: r.propertyId, name: r.propertyName, collected: r.collected, expenses: r.expenses,
-          net: M(h(r.collected) - h(r.expenses)), units: r.units, leased: r.leased,
+          propertyId: r.propertyId, name: r.propertyName, collected: r.collected, revenue: r.revenue, expenses: r.expenses,
+          net: M(h(r.revenue) - h(r.expenses)), units: r.units, leased: r.leased,
         })),
         upcoming: upcomingItems.slice(0, 3).map(itemOut),
       };
