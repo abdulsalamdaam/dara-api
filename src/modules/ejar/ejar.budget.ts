@@ -17,6 +17,7 @@
  */
 
 import { CYCLE_MONTHS, ejarLookupQuota, parseCycle } from "../../common/packages";
+import { TRIAL_EJAR_LOOKUPS } from "../../common/trial";
 
 export type LookupWindow = "day" | "month" | "total";
 /** The window the budget is REPORTED in: the gateway's, or the plan's paid period. */
@@ -238,6 +239,8 @@ export interface PlanPeriod {
   billingCycle: string | null;
   subscriptionStartedAt: Date | string | null;
   subscriptionEndsAt: Date | string | null;
+  /** On the free trial: the quota is TRIAL_EJAR_LOOKUPS instead of the plan's. */
+  subscriptionIsTrial?: boolean | null;
 }
 
 /**
@@ -254,7 +257,9 @@ export function planQuotaWindow(
   // `limitOverride` is the account's EFFECTIVE quota (common/limits.ts: admin
   // override and active add-ons applied); undefined = the plan's own. null =
   // unlimited, like an uncapped plan.
-  const limit = limitOverride !== undefined ? limitOverride : ejarLookupQuota(p?.packagePlan ?? null, cycle);
+  const limit = limitOverride !== undefined
+    ? limitOverride
+    : p?.subscriptionIsTrial ? TRIAL_EJAR_LOOKUPS : ejarLookupQuota(p?.packagePlan ?? null, cycle);
   if (limit == null) return null;
   const start = p?.subscriptionStartedAt ? new Date(p.subscriptionStartedAt) : null;
   const ends = p?.subscriptionEndsAt ? new Date(p.subscriptionEndsAt) : null;

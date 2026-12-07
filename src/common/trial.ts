@@ -12,7 +12,14 @@ import { BadRequestException } from "@nestjs/common";
  */
 
 /** Days of free access a newly approved account gets unless an admin says otherwise. */
-export const DEFAULT_TRIAL_DAYS = 14;
+export const DEFAULT_TRIAL_DAYS = 30;
+
+/**
+ * Ejar lookups (contracts fetched) an account may use while on its free trial
+ * (Abdullah, ClickUp z8rctf2m7k, 7 Dec 2026). Replaces the plan's quota for
+ * the trial window; an admin override or add-on still applies on top.
+ */
+export const TRIAL_EJAR_LOOKUPS = 5;
 
 /** The `app_settings.key` the trial policy is stored under. */
 export const TRIAL_SETTING_KEY = "trial";

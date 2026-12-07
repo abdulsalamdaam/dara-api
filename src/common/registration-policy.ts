@@ -4,7 +4,7 @@
  * Off by default (2026-11-11): sign-up is self-serve. The account is created
  * `pending`, and the moment the registrant proves the email (the verification
  * code, or a login code — both arrive in the same inbox) it is activated on
- * the plan they picked, with the platform trial (14 days by default, see
+ * the plan they picked, with the platform trial (30 days by default, see
  * common/trial.ts). Platform admins still get an email for every new account,
  * but it asks for nothing.
  *

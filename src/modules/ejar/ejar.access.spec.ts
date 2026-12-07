@@ -25,9 +25,11 @@ describe("ejarDenialFor — EJAR_ACCESS × the account switch (decision 6)", () 
     assert.equal(ejarDenialFor("trial", 7, {})?.code, "ejar_trial");
     assert.equal(ejarDenialFor("trial", 7, { EJAR_ACCESS: "off" })?.code, "access_denied");
   });
-  it("the trial overrides the switch, except disabled (which keeps its own message)", () => {
-    assert.equal(ejarAccessModeOf("default", true), "trial");
-    assert.equal(ejarAccessModeOf("enabled", true), "trial");
+  it("an active trial opens Ejar like a paid one (capped by its quota); disabled still wins", () => {
+    const allow = { EJAR_ACCESS: "allowlist", EJAR_ALLOWED_USER_IDS: "5" };
+    assert.equal(ejarAccessModeOf("default", true), "enabled");
+    assert.equal(ejarAccessModeOf("enabled", true), "enabled");
+    assert.equal(ejarDenialFor(ejarAccessModeOf("default", "trial"), 7, allow), null);
     assert.equal(ejarAccessModeOf("disabled", true), "disabled");
     assert.equal(ejarAccessModeOf("enabled", false), "enabled");
   });
@@ -38,7 +40,7 @@ describe("ejarDenialFor — EJAR_ACCESS × the account switch (decision 6)", () 
     assert.equal(ejarAccessModeOf("disabled", "paid"), "disabled");
     assert.equal(ejarAccessModeOf("default", "other"), "default");
     assert.equal(ejarDenialFor(ejarAccessModeOf("default", "other"), 7, allow)?.code, "access_denied");
-    assert.equal(ejarAccessModeOf("enabled", "trial"), "trial");
+    assert.equal(ejarAccessModeOf("enabled", "trial"), "enabled");
     assert.equal(ejarDenialFor(ejarAccessModeOf("default", "paid"), 7, { EJAR_ACCESS: "off" })?.code, "access_denied");
   });
   it("modes and env normalise", () => {
