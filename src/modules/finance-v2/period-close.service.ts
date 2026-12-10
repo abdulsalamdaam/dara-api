@@ -191,8 +191,18 @@ export class PeriodCloseService {
   private async closeChecks(scope: number, p: Period, today: string, alreadyClosed = false): Promise<Array<{ code: string; count: number }>> {
     if (p.status !== "open" && !alreadyClosed) throw new ConflictException({ error: "PERIOD_NOT_OPEN", message: `The period is ${p.status}` });
     if (p.endsOn >= today) throw new ConflictException({ error: "PERIOD_NOT_ENDED", message: "A period cannot close before it has ended" });
-    const earlier = await this.pool.query(`select 1 from fiscal_periods where user_id = $1 and starts_on < $2 and status = 'open' limit 1`, [scope, p.startsOn]);
-    if (earlier.rowCount) throw new ConflictException({ error: "EARLIER_PERIOD_OPEN", message: "Close the earlier periods first" });
+    // The months before the ledger's first entry have nothing in them and are not asked for one by one (21 of
+    // them on the accountant's test account, Jan 2025 – Sep 2026); from the first entry on, every earlier open
+    // month still blocks. The answer names the months, so the screen can say which (accountant round 4, 10 Dec).
+    const earlier = await this.pool.query(
+      `select to_char(fp.starts_on, 'YYYY-MM') as month from fiscal_periods fp
+        where fp.user_id = $1 and fp.starts_on < $2 and fp.status = 'open'
+          and fp.ends_on >= coalesce((select min(e.entry_date) from journal_entries e where e.user_id = fp.user_id), $2::date)
+        order by fp.starts_on`, [scope, p.startsOn]);
+    if (earlier.rowCount) {
+      const months = earlier.rows.map((r: { month: string }) => r.month);
+      throw new ConflictException({ error: "EARLIER_PERIOD_OPEN", message: `Close the earlier periods first: ${months.join(", ")}`, months });
+    }
     const s = (await this.pool.query(`select ledger_started_at is not null as started from finance_settings where account_user_id = $1`, [scope])).rows[0];
     if (!s?.started) throw new ConflictException({ error: "LEDGER_NOT_STARTED", message: "Run the backfill before closing periods" });
 

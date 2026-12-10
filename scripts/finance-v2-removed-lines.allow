@@ -31,3 +31,6 @@ src/modules/billing/billing.module.ts	a6fe24ee54966f1e	VC-3 (R3): an office supp
 src/modules/billing/billing.module.ts	a0e3a8b5ec31ab35	VC-3 (R3): the buyer check accepts a CR in place of the VAT number for an office supply only (eInvoiceBuyerBlockers idInsteadOfVat)
 src/modules/ejar/ejar.import-once.db.spec.ts	d4977e71aea02223	CI-1 (spec only): the double-click import expects Ejar's 6 bills as billed — no services split since efd74f0 (2026-11-27)
 src/modules/ejar/ejar.import-once.db.spec.ts	f79cb16c90ffb111	CI-1 (spec only): same, the sum message names the bills, not rent + services
+src/modules/billing/billing.module.ts	ac4d3d52d16b37f3	R4-2 (accountant round 4, 10 Dec): the list's Promise.all also reads the earlier vouchers' count and money
+src/modules/billing/billing.module.ts	1cf9df374bfea40e	R4-2: the vouchers tab's cards add the earlier vouchers of an invoice collected in parts
+src/modules/reports/ops/ops-builders.ts	c7efc40b1b3a6c7a	QA 7 (9 Dec): vacant-units cards show the total before the vacant count

@@ -415,8 +415,9 @@ function vacantUnits(ds: OpsDataset, p: ResolvedParams): Body {
   rows.sort((a, b) => ((b.daysVacant as number) ?? -1) - ((a.daysVacant as number) ?? -1) || String(a.property).localeCompare(String(b.property)));
   return {
     kpis: [
-      kpi("vacant", "الوحدات الشاغرة", "Vacant units", rows.length, "count", "warn"),
+      // finance-v2: QA 7 (9 Dec) — total first, then the vacant part of it.
       kpi("units", "إجمالي الوحدات", "Total units", ds.units.length, "count", "neutral"),
+      kpi("vacant", "الوحدات الشاغرة", "Vacant units", rows.length, "count", "warn"), // finance-v2: QA 7 — after the total
       kpi("vacancy", "نسبة الشغور", "Vacancy rate", pct(rows.length, ds.units.length), "pct", "bad"),
       kpi("lostRent", "الإيجار الفائت (تقديري)", "Lost rent (estimate)", round2(lost), "sar", "bad"),
     ],

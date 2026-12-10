@@ -192,7 +192,8 @@ describe("finance v2 manual journals, opening entry, periods and VAT lock (real 
       await pc.close(U, holder, r.id, {}, TODAY);
     }
     await pc.closeYear(U, holder, { fiscalYear: 2025 }, TODAY); // December closes with the year
-    await assert.rejects(pc.close(U, holder, p2.id, {}, TODAY), err("EARLIER_PERIOD_OPEN", 409));
+    // (January is still empty here, before the ledger's first entry: on its own it would not hold February back —
+    // accountant round 4, 10 Dec. Once it holds a posting, below, it does.)
     // A pending outbox row dated in January blocks the close.
     await env.q(`insert into ledger_outbox (user_id, source_type, source_id, event, occurred_on, payload, next_attempt_at)
                  values ($1, 'expense', 999001, 'rev:1', '2026-01-20', '{"rule":"E18","facts":{"date":"2026-01-20"}}', now() + interval '1 day')`, [U]);
@@ -202,6 +203,8 @@ describe("finance v2 manual journals, opening entry, periods and VAT lock (real 
     await mj.submit(U, empA, sub.id);
     await assert.rejects(pc.close(U, holder, p1.id, {}, TODAY), err("MANUAL_PENDING_APPROVAL", 409));
     await mj.approve(U, empB, sub.id);
+    // January now holds a posting: February waits for it, and the refusal names the month.
+    await assert.rejects(pc.close(U, holder, p2.id, {}, TODAY), (e: any) => e?.response?.error === "EARLIER_PERIOD_OPEN" && JSON.stringify(e.response.months) === JSON.stringify(["2026-01"]));
     const d = await mj.create(U, empA, draft({ entryDate: "2026-01-16" }));
     const res: any = await pc.close(U, holder, p1.id, {}, TODAY);
     assert.equal(res.period.status, "closed");

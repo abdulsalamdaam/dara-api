@@ -419,6 +419,7 @@ export class AgencyReportsService {
 
     // Expected: what the next run would take on what is collected so far (the run's own plan, per property).
     let expectedNet = 0;
+    let expectedVat = 0;
     let expectedMonth: string | null = null;
     const cs = await commissionSettings(this.q, scope);
     const runsCollected = !!cs && cs.enabled && cs.ledgerStarted && cs.mode === "manager" && (cs.basis === "collected" || (await anyCollectedProperty(this.q, scope)));
@@ -436,11 +437,15 @@ export class AgencyReportsService {
           const ls = lines.filter((l) => l.ownerId === o && l.propertyId === pp.propertyId);
           const month = ls.reduce((m, l) => (l.entryDate > m ? l.entryDate : m), "").slice(0, 7) || today.slice(0, 7);
           if (month < `${year}-01`) continue;
+          // The VAT the run will add, by the same rule as the run and the home card (accountant round 4, 10 Dec:
+          // the home card showed the expected commission with VAT, this report without).
+          const vat = vatRegistered ? commissionVat(pp.commission) : 0;
           expectedNet += pp.commission;
+          expectedVat += vat;
           if (!expectedMonth || month > expectedMonth) expectedMonth = month;
           out.push({
             month, ownerId: o, propertyId: pp.propertyId, base: pp.base, pct: pp.pct, net: pp.commission,
-            vat: null, docs: [], status: "expected", transferred: 0,
+            vat: vatRegistered ? vat : null, docs: [], status: "expected", transferred: 0,
           });
         }
       }
@@ -490,7 +495,7 @@ export class AgencyReportsService {
         vat: S(visible.reduce((t, r) => t + (r.vat ?? 0), 0)), transferred: S(visible.reduce((t, r) => t + r.transferred, 0)),
       },
       cards: {
-        issued: S(issuedNet), expected: S(expectedNet), expectedMonth,
+        issued: S(issuedNet), expected: S(expectedNet), expectedVat: S(expectedVat), expectedGross: S(expectedNet + expectedVat), expectedMonth,
         transferred: S(h(tr?.in_year)), averageRate: avg,
       },
       /** Σ issued (4210 lines of the year, landlord filter applied) against the 4210 balance for the period. */

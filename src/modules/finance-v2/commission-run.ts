@@ -430,6 +430,8 @@ export interface ExpectedCommission {
   held: number;
   /** planned + held: not yet out of the landlord payable (2121), but it will be. */
   total: number;
+  /** The commission itself, without its VAT (revenue; the VAT is owed to ZATCA), halalas. */
+  net: number;
 }
 
 /**
@@ -455,7 +457,7 @@ export async function expectedCommission(q: Sql, scope: number, today = riyadhTo
   if (s.basis !== "collected" && !(await anyCollectedProperty(q, scope))) return out;
   const get = (o: number) => {
     let r = out.get(o);
-    if (!r) out.set(o, (r = { planned: 0, held: 0, total: 0 }));
+    if (!r) out.set(o, (r = { planned: 0, held: 0, total: 0, net: 0 }));
     return r;
   };
   const lines = await collectedLines(q, scope, s.collectedFrom, today);
@@ -466,15 +468,16 @@ export async function expectedCommission(q: Sql, scope: number, today = riyadhTo
     const vatRegistered = await commissionCarriesVat(q, scope);
     for (const o of owners) {
       const p = planLandlord(o, lines, rateFor(o), vatRegistered, names);
-      if (!p.skip && p.total > 0) get(o).planned += p.total;
+      if (!p.skip && p.total > 0) { get(o).planned += p.total; get(o).net += p.net; }
     }
   }
   for (const r of await q.rows(
-    `select r.owner_id, sum(r.total)::text as total
+    `select r.owner_id, sum(r.total)::text as total, sum(r.net)::text as net
        from finance_commission_runs r join simple_invoices d on d.id = r.document_id and d.user_id = r.user_id
       where r.user_id = $1 and r.status = 'issued' and d.status::text = 'draft' and d.deleted_at is null
       group by 1`, [scope])) {
     get(Number(r.owner_id)).held += toHalalas(r.total);
+    get(Number(r.owner_id)).net += toHalalas(r.net);
   }
   for (const r of out.values()) r.total = r.planned + r.held;
   return out;

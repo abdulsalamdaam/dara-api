@@ -143,12 +143,15 @@ export class FinanceHomeService {
       }
       const exp = await expectedCommission(sqlOf(this.pool), scope, today);
       const expTotal = [...exp.values()].reduce((t, x) => t + x.total, 0);
+      // Income counts the commission without its VAT (the VAT is owed to ZATCA, not earned); what leaves the
+      // landlords' money is the gross (accountant round 4, 10 Dec: 764.75 here against 665 in the report).
+      const expNet = [...exp.values()].reduce((t, x) => t + x.net, 0);
       const lp = pos.applicable ? pos.lp : await this.balanceOf(scope, "landlord_payable", today, true);
       available = { landlordsDue: M(lp), expectedCommission: M(expTotal), available: M(lp - expTotal), landlords: exp.size };
       const rev = await this.monthRevenue(scope, monthStart, monthEnd);
       income = {
         month, booked: M(rev.total), commission: M(rev.commission), agencyFee: M(rev.agencyFee), other: M(rev.total - rev.commission - rev.agencyFee),
-        expectedCommission: M(expTotal), total: M(rev.total + expTotal), commissionRunOn: monthEnd,
+        expectedCommission: M(expNet), total: M(rev.total + expNet), commissionRunOn: monthEnd,
       };
     }
 

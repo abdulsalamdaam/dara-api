@@ -184,7 +184,7 @@ describe("fv2 commission run on the collected basis (real Postgres, real legacy 
     assert.deepEqual(pv.totals, { collected: "12250.00", base: "11108.70", net: "642.94", vat: "96.45", total: "739.39" });
     // Accountant, 27 Nov 2026 (note 1): before the run, the payout screen deducts exactly what the run will take.
     const exp = await expectedCommission(sqlOf(env.t.pool as any), M);
-    assert.deepEqual([exp.get(s.agent), exp.get(B.owner)], [{ planned: 43751, held: 0, total: 43751 }, { planned: 30188, held: 0, total: 30188 }]);
+    assert.deepEqual([exp.get(s.agent), exp.get(B.owner)], [{ planned: 43751, held: 0, total: 43751, net: 38044 }, { planned: 30188, held: 0, total: 30188, net: 26250 }]);
   });
 
   it("month 1: the run issues one confirmed COM per landlord; E15 Dr 2121 gross / Cr 4210 net / Cr 2151 VAT on the landlord", async () => {
@@ -394,7 +394,7 @@ describe("fv2 commission run on the collected basis (real Postgres, real legacy 
     const [posted] = await env.q(`select count(*)::int as n from journal_entries where user_id = $1 and source_type = 'simple_invoice' and source_id = $2`, [N, x.documentId]);
     assert.equal(posted.n, 0, "nothing posts while the tax invoice is held");
     // Held: its lines are counted but the draft is not in the dues yet — still expected out of the landlord's money.
-    assert.deepEqual((await expectedCommission(sqlOf(env.t.pool as any), N)).get(sN.agent), { planned: 0, held: 11500, total: 11500 });
+    assert.deepEqual((await expectedCommission(sqlOf(env.t.pool as any), N)).get(sN.agent), { planned: 0, held: 11500, total: 11500, net: 10000 });
     const again = await svc.run(N, { id: N }, { month: monthOf(-1) });
     assert.equal(again.results.find((y) => y.ownerId === sN.agent)?.reason, "already_issued", "the held run is not re-created");
     // Reversing a held run withdraws the draft (nothing was issued, so there is no credit note).

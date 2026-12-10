@@ -468,6 +468,8 @@ class SimpleInvoicesController {
         ilike(simpleInvoicesTable.tenantName, pat),
         ilike(simpleInvoicesTable.receiptNumber, pat),
         ilike(contractsTable.contractNumber, pat),
+        // finance-v2: R4-2 — an earlier voucher on the same invoice (accountant round 4: RV-000003 under RR-000002).
+        sql`exists (select 1 from payment_collections pc where pc.invoice_id = ${simpleInvoicesTable.id} and pc.receipt_number ilike ${pat})`,
       ) as any);
     }
     const where = and(...conds);
@@ -487,7 +489,13 @@ class SimpleInvoicesController {
     // voucher. The amount is each row's `voucherAmount`, computed in SQL by
     // `voucherAmountSql` — the figure the row itself shows.
     const wantVoucherStats = flag(rawQuery?.hasReceipt);
-    const [rows, totalRow, statsRows, voucherStatsRow] = await Promise.all([
+    // finance-v2: R4-2 — an invoice collected in parts carries one receipt_number (the latest voucher), but every part got its own
+    // voucher: RV-000003 (3,000) and RV-000004 (1,000) both on RR-000002, and only RV-000004 was listed while
+    // RV-000003 sat in the ledger (accountant round 4, 10 Dec). On the vouchers tab each earlier voucher gets
+    // its own row, right under its invoice, and counts in the cards.
+    const earlierVoucherCond = and(isNotNull(paymentCollectionsTable.receiptNumber),
+      sql`${paymentCollectionsTable.receiptNumber} <> coalesce(${simpleInvoicesTable.receiptNumber}, '')`);
+    const [rows, totalRow, statsRows, voucherStatsRow, earlierStatsRow] = await Promise.all([
       this.db.select({ ...getTableColumns(simpleInvoicesTable), contractNumber: contractsTable.contractNumber })
         .from(simpleInvoicesTable)
         .leftJoin(contractsTable, eq(simpleInvoicesTable.contractId, contractsTable.id))
@@ -503,6 +511,13 @@ class SimpleInvoicesController {
             .from(simpleInvoicesTable)
             .leftJoin(contractsTable, eq(simpleInvoicesTable.contractId, contractsTable.id)).where(where)
         : Promise.resolve([{ amount: null }]),
+      wantVoucherStats
+        ? this.db.select({ cnt: sql<string>`count(distinct (${paymentCollectionsTable.invoiceId}, ${paymentCollectionsTable.receiptNumber}))`, amount: sum(paymentCollectionsTable.amount) })
+            .from(paymentCollectionsTable)
+            .innerJoin(simpleInvoicesTable, eq(simpleInvoicesTable.id, paymentCollectionsTable.invoiceId))
+            .leftJoin(contractsTable, eq(simpleInvoicesTable.contractId, contractsTable.id))
+            .where(and(where, earlierVoucherCond))
+        : Promise.resolve([{ cnt: "0", amount: null }]), // finance-v2: R4-2 — the earlier vouchers' count and money
     ]);
     // `draft*` / `confirmed*` add every type the request covers — right for a
     // single-type tab. `byType` keeps credit and debit notes apart: on the
@@ -525,8 +540,9 @@ class SimpleInvoicesController {
     stats.byType = byType;
     const total = Number(totalRow[0]?.total ?? 0);
     if (wantVoucherStats) {
-      stats.filteredCount = total;
-      stats.voucherAmount = round2(Number((voucherStatsRow as Array<{ amount: string | null }>)[0]?.amount ?? 0));
+      const earlier = (earlierStatsRow as Array<{ cnt: string | null; amount: string | null }>)[0]; // finance-v2: R4-2
+      stats.filteredCount = total + Number(earlier?.cnt ?? 0);
+      stats.voucherAmount = round2(Number((voucherStatsRow as Array<{ amount: string | null }>)[0]?.amount ?? 0) + Number(earlier?.amount ?? 0));
     }
     // Per-invoice collected amount (sum of collections recorded against it).
     const ids = (rows as Array<{ id: number }>).map((r) => r.id);
@@ -644,6 +660,35 @@ class SimpleInvoicesController {
       const relatedNotes = r.type === "invoice" ? notesByInvoice.get(r.number) ?? [] : [];
       return { ...r, collectedAmount: collected, voucherAmount, notesAdjustment, netTotal, balanceDue, linkedInvoiceNumber, linkedInvoiceId, relatedNotes, settledByDues }; // finance-v2: R4-3 settledByDues; C-1 linkedInvoiceId
     });
+    if (wantVoucherStats && ids.length) { // finance-v2: R4-2
+      // The earlier vouchers of this page's invoices, newest first, each under its invoice.
+      const earlier = await this.db.select({
+        invoiceId: paymentCollectionsTable.invoiceId, receiptNumber: paymentCollectionsTable.receiptNumber,
+        amount: sum(paymentCollectionsTable.amount), paidDate: sql<string>`max(${paymentCollectionsTable.collectedDate})::text`,
+        method: sql<string | null>`(array_agg(${paymentCollectionsTable.method} order by ${paymentCollectionsTable.id} desc))[1]`,
+        attachmentKey: sql<string | null>`(array_agg(${paymentCollectionsTable.attachmentKey} order by ${paymentCollectionsTable.id} desc) filter (where ${paymentCollectionsTable.attachmentKey} is not null))[1]`,
+        lastId: sql<number>`max(${paymentCollectionsTable.id})`,
+      })
+        .from(paymentCollectionsTable)
+        .innerJoin(simpleInvoicesTable, eq(simpleInvoicesTable.id, paymentCollectionsTable.invoiceId))
+        .where(and(eq(paymentCollectionsTable.userId, scopeId(user)), inArray(paymentCollectionsTable.invoiceId, ids), earlierVoucherCond))
+        .groupBy(paymentCollectionsTable.invoiceId, paymentCollectionsTable.receiptNumber)
+        .orderBy(sql`max(${paymentCollectionsTable.id}) desc`);
+      const byInvoice = new Map<number, any[]>();
+      for (const e of earlier as any[]) byInvoice.set(Number(e.invoiceId), [...(byInvoice.get(Number(e.invoiceId)) ?? []), e]);
+      const expanded: any[] = [];
+      for (const r of data) {
+        expanded.push(r);
+        for (const e of byInvoice.get(Number(r.id)) ?? []) {
+          expanded.push({
+            ...r, receiptNumber: e.receiptNumber, voucherAmount: round2(Number(e.amount ?? 0)),
+            paidDate: e.paidDate, paymentMethod: e.method ?? r.paymentMethod, attachmentKey: e.attachmentKey ?? null,
+            earlierVoucher: true,
+          });
+        }
+      }
+      return { data: expanded, page: q.page, pageSize: q.pageSize, total, stats }; // `total` keeps paging by invoice
+    }
     return { data, page: q.page, pageSize: q.pageSize, total, stats };
   }
 
