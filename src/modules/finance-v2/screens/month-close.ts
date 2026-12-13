@@ -147,7 +147,12 @@ export async function monthClose(q: Sql, scope: number, month: string, deps: Mon
     } else {
       const p = deps.depreciationPreview ? await deps.depreciationPreview(scope, span.month) : null;
       const missing = p?.count ?? 0;
-      steps.push(step({
+      const total = postedTotal + toHalalas(p?.depreciationTotal ?? "0");
+      // finance-v2: assets exist but none depreciates in this month (bought later, or fully depreciated): nothing to
+      // run, so «لا ينطبق» like the commission step — not «مكتمل · 0.00» (accountant round 5, 13 Dec).
+      if (missing === 0 && total === 0) {
+        steps.push(step({ no: 4, key: "depreciation", status: "not_applicable", reason: "no_depreciation", count: 0, detail: { assets, posted: "0.00", pending: "0.00" } }));
+      } else steps.push(step({
         no: 4, key: "depreciation", status: missing === 0 ? "done" : "pending", count: missing,
         amount: S(postedTotal + toHalalas(p?.depreciationTotal ?? "0")), detail: { assets, posted: S(postedTotal), pending: p?.depreciationTotal ?? "0.00" },
       }));

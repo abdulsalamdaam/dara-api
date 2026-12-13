@@ -379,7 +379,8 @@ class SimpleInvoicesController {
     const conds = [base];
     if (types) conds.push(inArray(simpleInvoicesTable.type, types as any) as any);
     else if (type) conds.push(eq(simpleInvoicesTable.type, type as any));
-    if (status) conds.push(eq(simpleInvoicesTable.status, status as any));
+    if (status && !(status === "confirmed" && (rawQuery?.hasReceipt === true || rawQuery?.hasReceipt === "true"))) conds.push(eq(simpleInvoicesTable.status, status as any)); // finance-v2: round 5
+    else if (status) conds.push(or(eq(simpleInvoicesTable.status, "confirmed"), and(eq(simpleInvoicesTable.status, "cancelled"), eq(simpleInvoicesTable.kind, "deposit"), isNotNull(simpleInvoicesTable.receiptNumber), isNotNull(simpleInvoicesTable.paidDate))) as any); // finance-v2: round 5 — a refunded deposit voucher was still received
     // finance-v2: ?kind=rent_receipt,agency_fee — the documents of those kinds, in SQL ("invoice" also matches a null kind, a plain rent invoice).
     const kinds = parseEnumList(rawQuery?.kind, [...KNOWN_DOC_KINDS, "rent_receipt", "agency_fee"]); // finance-v2: kind filter (+ V2_DOC_KINDS)
     if (kinds) conds.push((kinds.includes("invoice") ? or(isNull(simpleInvoicesTable.kind), inArray(simpleInvoicesTable.kind, kinds)) : inArray(simpleInvoicesTable.kind, kinds)) as any); // finance-v2: kind filter
@@ -460,7 +461,10 @@ class SimpleInvoicesController {
     // Documents with no installment behind them — a commission or a one-off.
     if (flag(rawQuery?.withoutInstallment)) conds.push(isNull(simpleInvoicesTable.paymentId) as any);
     // Carries a receipt voucher number.
-    if (flag(rawQuery?.hasReceipt)) conds.push(isNotNull(simpleInvoicesTable.receiptNumber) as any);
+    // finance-v2: accountant round 5 (13 Dec, office 8) — an invoice collected only in part carries no receipt_number of its own
+    // finance-v2: (it is stamped when paid in full), so its vouchers (RV-000007 on RR-000004) were never listed: it counts when a
+    // finance-v2: collection on it carries one; and a deposit voucher refunded at termination (cancelled) stays listed.
+    if (flag(rawQuery?.hasReceipt)) conds.push(sql`${SimpleInvoicesController.effReceiptSql()} is not null` as any); // finance-v2: round 5
     if (q.search) {
       const pat = likeContains(q.search);
       conds.push(or(
@@ -494,9 +498,10 @@ class SimpleInvoicesController {
     // RV-000003 sat in the ledger (accountant round 4, 10 Dec). On the vouchers tab each earlier voucher gets
     // its own row, right under its invoice, and counts in the cards.
     const earlierVoucherCond = and(isNotNull(paymentCollectionsTable.receiptNumber),
-      sql`${paymentCollectionsTable.receiptNumber} <> coalesce(${simpleInvoicesTable.receiptNumber}, '')`);
+      sql`${paymentCollectionsTable.receiptNumber} <> coalesce(${SimpleInvoicesController.effReceiptSql()}, '')`); // finance-v2: round 5 — the effective receipt
     const [rows, totalRow, statsRows, voucherStatsRow, earlierStatsRow] = await Promise.all([
-      this.db.select({ ...getTableColumns(simpleInvoicesTable), contractNumber: contractsTable.contractNumber })
+      this.db.select({ ...getTableColumns(simpleInvoicesTable), contractNumber: contractsTable.contractNumber,
+        effReceipt: sql<string | null>`${SimpleInvoicesController.effReceiptSql()}` }) // finance-v2: round 5
         .from(simpleInvoicesTable)
         .leftJoin(contractsTable, eq(simpleInvoicesTable.contractId, contractsTable.id))
         .where(where)
@@ -653,11 +658,13 @@ class SimpleInvoicesController {
       const linkedInvoiceId = linkedPay != null ? payToInvoiceId.get(linkedPay) ?? null : null; // finance-v2: C-1
       const voucherAmount = isVoucherDoc
         ? round2(Number(r.total))
-        : (r.receiptNumber ? round2(voucherMap.get(`${r.id}|${r.receiptNumber}`) ?? collected) : collected);
+        : (r.receiptNumber ? round2(voucherMap.get(`${r.id}|${r.receiptNumber}`) ?? collected)
+          : wantVoucherStats && r.effReceipt ? round2(voucherMap.get(`${r.id}|${r.effReceipt}`) ?? 0) : collected); // finance-v2: round 5
       const notesAdjustment = r.type === "invoice" ? round2(noteMap.get(r.number) ?? 0) : 0;
       const netTotal = round2(Number(r.total) + notesAdjustment);
       const balanceDue = Math.max(0, round2(netTotal - collected));
       const relatedNotes = r.type === "invoice" ? notesByInvoice.get(r.number) ?? [] : [];
+      if (wantVoucherStats && !r.receiptNumber && r.effReceipt) r.receiptNumber = r.effReceipt; // finance-v2: round 5 — its latest voucher
       return { ...r, collectedAmount: collected, voucherAmount, notesAdjustment, netTotal, balanceDue, linkedInvoiceNumber, linkedInvoiceId, relatedNotes, settledByDues }; // finance-v2: R4-3 settledByDues; C-1 linkedInvoiceId
     });
     if (wantVoucherStats && ids.length) { // finance-v2: R4-2
@@ -988,6 +995,16 @@ class SimpleInvoicesController {
    * Keep it in step with those three; a drift shows as a card that disagrees
    * with the rows under it.
    */
+  /**
+   * finance-v2: round 5 (13 Dec) — the document's receipt voucher: its own receipt_number, or else the latest voucher on a
+   * finance-v2: collection booked on it (a part-collected invoice is stamped only when paid in full).
+   */
+  static effReceiptSql() {
+    return sql.raw(`coalesce(nullif("simple_invoices"."receipt_number", ''), (select pcr.receipt_number from payment_collections pcr
+      where pcr.invoice_id = "simple_invoices"."id" and pcr.user_id = "simple_invoices"."user_id" and pcr.receipt_number is not null
+      order by pcr.id desc limit 1))`); // finance-v2: round 5
+  }
+
   static voucherAmountSql(fv2: boolean) {
     // Columns spelled out as "simple_invoices"."…": drizzle renders a column
     // bare when the query has no join, and inside these sub-queries a bare
@@ -1014,7 +1031,7 @@ class SimpleInvoicesController {
       ? sql`case when ${d.kind} = 'commission' and ${d.status} = 'confirmed' then ${net} else greatest(${own}, least(${net}, ${viaInstallments})) end`
       : sql`greatest(${own}, least(${net}, ${viaInstallments}))`;
     const underReceipt = sql`(select sum(pc.amount) from payment_collections pc
-      where pc.invoice_id = ${d.id} and pc.receipt_number = nullif(${d.receiptNumber}, ''))`;
+      where pc.invoice_id = ${d.id} and pc.receipt_number = ${SimpleInvoicesController.effReceiptSql()})`; // finance-v2: round 5 — the effective receipt
     return sql`case when coalesce(${d.kind}, '') in ('receipt', 'deposit') then ${d.total}
       else coalesce(${underReceipt}, ${collected}) end`;
   }

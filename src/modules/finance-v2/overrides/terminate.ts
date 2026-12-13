@@ -45,6 +45,12 @@ export interface OpenInstallment {
   charged: boolean;
   invoiced: boolean;
   pastDue: boolean;
+  /**
+   * finance-v2: confirmed credit notes on the invoice that covers only this installment (≤ remaining). A "collect" at
+   * termination takes remaining − credited from the tenant (accountant round 5, 13 Dec: 3,000 was collected where 2,425
+   * was due after a 575 note). `remaining` itself stays the installment's, as everywhere else.
+   */
+  credited?: string;
   suggested: DispositionAction;
   allowed: DispositionAction[];
 }
@@ -53,6 +59,16 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const METHODS = new Set(["cash", "bank_transfer", "cheque", "card", "mada", "sadad", "ejar", "other"]);
 
 /** GET /finance/v2/contracts/:id/open-installments — the End-contract dialog's list. */
+// finance-v2: confirmed credit notes (simple_invoices type 'credit', billing_reference = the invoice number) on a
+// confirmed charge invoice that covers this installment and no other one.
+const CREDITED_SQL = `coalesce((select sum(cn.total) from simple_invoices cn
+    join simple_invoices si on si.user_id = cn.user_id and si.number = cn.billing_reference
+   where cn.user_id = p.user_id and cn.type = 'credit' and cn.status = 'confirmed' and cn.deleted_at is null
+     and si.type = 'invoice' and si.status = 'confirmed' and si.deleted_at is null
+     and coalesce(si.kind, 'invoice') in ('invoice','manual','rent_receipt')
+     and (case when jsonb_array_length(coalesce(si.payment_ids, '[]'::jsonb)) > 0
+               then si.payment_ids = jsonb_build_array(p.id) else si.payment_id = p.id end)), 0)`;
+
 export async function openInstallments(q: Sql, scope: number, contractId: number, endDate?: string): Promise<OpenInstallment[]> {
   const today = riyadhTodayV2();
   const end = endDate && ISO.test(endDate) ? endDate : today;
@@ -60,6 +76,9 @@ export async function openInstallments(q: Sql, scope: number, contractId: number
     `select p.id, to_char(p.due_date,'YYYY-MM-DD') as due, p.amount::text as amount,
             coalesce((select sum(pc.amount) from payment_collections pc where pc.payment_id = p.id and pc.user_id = p.user_id), 0)::text as collected,
             ${remainingSqlV2("p")}::text as remaining,
+            -- finance-v2: credit notes on the confirmed invoice that covers this installment alone. The termination
+            -- collected the remaining before them (EQ-000002: 3,000 collected where 2,425 was due after a 575 note).
+            ${CREDITED_SQL}::text as credited,
             (exists (select 1 from finance_installment_charges ch where ch.payment_id = p.id and ch.user_id = p.user_id and ch.reversed_at is null)
              or exists (select 1 from ledger_outbox o where o.user_id = p.user_id and o.source_type = 'payment' and o.source_id = p.id
                           and o.event ~ '^charge(:g[0-9]+)?$' and o.status in ('pending','failed'))) as charged,
@@ -81,7 +100,7 @@ export async function openInstallments(q: Sql, scope: number, contractId: number
     const suggested: DispositionAction = r.due > end ? (r.invoiced ? "write_off" : "cancel") : "collect";
     return {
       paymentId: Number(r.id), dueDate: r.due, amount: fromHalalas(toHalalas(r.amount)), collected: fromHalalas(toHalalas(r.collected)),
-      remaining: fromHalalas(toHalalas(r.remaining)), charged: r.charged === true, invoiced: r.invoiced === true, pastDue,
+      remaining: fromHalalas(toHalalas(r.remaining)), credited: fromHalalas(Math.min(toHalalas(r.remaining), toHalalas(r.credited ?? "0"))), charged: r.charged === true, invoiced: r.invoiced === true, pastDue,
       suggested: allowed.includes(suggested) ? suggested : "collect", allowed,
     };
   });
@@ -190,19 +209,39 @@ export async function applyDispositions(
     const o = openById.get(d.paymentId)!;
     if (d.action === "collect") {
       const date = d.date ?? today;
-      const [col] = await q.rows(
-        `insert into payment_collections (payment_id, user_id, amount, collected_date, method, notes)
-         values ($1, $2, $3, $4, $5, $6) returning id`,
-        [d.paymentId, scope, o.remaining, date, d.method ?? "bank_transfer", "تحصيل عند إنهاء العقد · Collected at contract end"],
-      );
-      await q.exec(
-        `insert into finance_collection_meta (collection_id, user_id, bank_account_id) values ($1, $2, $3)
-         on conflict (collection_id) do nothing`,
-        [Number(col.id), scope, d.bankAccountId ?? null],
-      );
+      // finance-v2: accountant round 5 (13 Dec, office 8) — the money collected at termination gets its receipt voucher
+      // (the same RV sequence and per-account lock as payments.module's collect) and the invoice that covers the
+      // installment, so it is listed under «سندات القبض» like any other collection (it had only its journal entry).
+      await q.rows(`select pg_advisory_xact_lock($1::int, -7301)`, [scope]);
+      const [rv] = await q.rows(
+        `select 'RV-' || lpad((coalesce(max(seq), 0) + 1)::text, 6, '0') as no from (
+           select cast(substring(receipt_number from '[0-9]+$') as integer) as seq from simple_invoices where user_id = $1 and receipt_number like 'RV-%'
+           union all
+           select cast(substring(receipt_number from '[0-9]+$') as integer) as seq from payment_collections where user_id = $1 and receipt_number like 'RV-%') t`,
+        [scope]);
+      const [inv] = await q.rows(
+        `select id from simple_invoices si where si.user_id = $1 and si.status = 'confirmed' and si.deleted_at is null and si.type = 'invoice'
+            and coalesce(si.kind, 'invoice') in ('invoice','manual','rent_receipt')
+            and (si.payment_id = $2 or coalesce(si.payment_ids, '[]'::jsonb) @> jsonb_build_array($2::int))
+          order by si.confirmed_at desc nulls last, si.id desc limit 1`, [scope, d.paymentId]);
+      const net = toHalalas(o.remaining) - toHalalas(o.credited ?? "0"); // finance-v2: round 5 — net of the invoice's credit notes
+      if (net > 0) {
+        const [col] = await q.rows(
+          `insert into payment_collections (payment_id, user_id, amount, collected_date, method, notes, receipt_number, invoice_id)
+           values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+          [d.paymentId, scope, fromHalalas(net), date, d.method ?? "bank_transfer", "تحصيل عند إنهاء العقد · Collected at contract end", rv.no, inv ? Number(inv.id) : null],
+        );
+        await q.exec(
+          `insert into finance_collection_meta (collection_id, user_id, bank_account_id) values ($1, $2, $3)
+           on conflict (collection_id) do nothing`,
+          [Number(col.id), scope, d.bankAccountId ?? null],
+        );
+        if (s) out.events.push(...(await collectionEvents(q, scope, s, [Number(col.id)])));
+      }
+      // finance-v2: round 5 — paid: its invoice is settled (collections + credit note); the list shows it paid, and R1 explains the
+      // credit-noted part under "paid_unverified" (a credit note is no collection on the installment).
       await q.exec(`update payments set status = 'paid', paid_date = $3, updated_at = now() where id = $1 and user_id = $2`, [d.paymentId, scope, date]);
       out.collected.push(d.paymentId);
-      if (s) out.events.push(...(await collectionEvents(q, scope, s, [Number(col.id)])));
     } else if (d.action === "write_off") {
       if (s && !o.charged) {
         // Past due but not charged yet (the recognizer runs daily): charge it first so E24 has AR to clear.

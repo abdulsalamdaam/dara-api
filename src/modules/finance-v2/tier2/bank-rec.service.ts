@@ -13,6 +13,17 @@ import type { AuthUser } from "../../../common/guards/jwt-auth.guard";
 type Q = Pick<Fv2Client, "query"> | Fv2Pool;
 
 const m = (v: any) => (v == null ? null : fromHalalas(toHalalas(v)));
+/**
+ * Accountant round 5 (13 Dec, عقاري 5): an entry and its reversal (JV-2026-000004 / 000005) both dated by the period end, with
+ * no bank match on either, cancel out — they are not money in transit, so neither shows as an outstanding receipt or
+ * payment (115 + 115 before). `l` is the journal line; `$3` the statement's period end.
+ */
+const REVERSED_PAIR = `exists (select 1 from journal_entries e
+    join journal_entries x on x.user_id = e.user_id and x.id = coalesce(e.reversed_by, e.reversal_of)
+   where e.id = l.entry_id and e.user_id = l.user_id and e.entry_date <= $3::date and x.entry_date <= $3::date
+     and not exists (select 1 from bank_matches bm join journal_lines jx on jx.id = bm.journal_line_id
+                      where jx.entry_id in (e.id, x.id) and jx.account_id = l.account_id))`;
+
 /** How many unmatched ledger lines one statement view carries (newest first); `unmatchedLedgerTruncated` says when there are more. */
 const UNMATCHED_LIMIT = 2000;
 
@@ -199,7 +210,7 @@ export class BankRecService {
     // The newest UNMATCHED_LIMIT unmatched ledger lines up to the period end (an old outstanding line still shows until the
     // list is that long), shown oldest first; the count is complete, so a truncated list says so.
     const unmatchedWhere = `l.user_id = $1 and l.account_id = $2 and l.entry_date <= $3::date
-          and not exists (select 1 from bank_matches b where b.journal_line_id = l.id)`;
+          and not exists (select 1 from bank_matches b where b.journal_line_id = l.id) and not ${REVERSED_PAIR}`;
     const [unmatched, unmatchedCount] = await Promise.all([
       this.pool.query(`${JL_SQL} where ${unmatchedWhere} order by l.entry_date desc, l.id desc limit ${UNMATCHED_LIMIT}`, [scope, gl, st.period_to]),
       this.pool.query(`select count(*)::int as n from journal_lines l where ${unmatchedWhere}`, [scope, gl, st.period_to]),
@@ -373,6 +384,14 @@ export class BankRecService {
         throw new ConflictException({ error: "FINANCE_V2_NOT_RECONCILED", difference: rec.difference,
           message: `الفرق ${rec.difference} يجب أن يكون صفراً · The difference ${rec.difference} must be zero` });
       }
+      // Accountant round 5 (13 Dec, office 4): a bank line in neither the books nor the ignore list (-25 bank charges) let the
+      // statement complete — the formula explains it, so the difference is zero, but the books stay 25 off the bank. Every
+      // such line is booked (create-entry, then matched) or ignored first.
+      if (rec.unrecordedBankLines > 0) {
+        throw new ConflictException({ error: "FINANCE_V2_UNRECORDED_BANK_LINES", count: rec.unrecordedBankLines, amount: rec.unrecordedBankItems,
+          message: `في الكشف ${rec.unrecordedBankLines} حركة بنكية غير مسجلة (${rec.unrecordedBankItems}): أنشئ لها قيداً وطابقه أو تجاهلها قبل الإكمال`
+            + ` · ${rec.unrecordedBankLines} bank line(s) (${rec.unrecordedBankItems}) are not in the books: create an entry and match it, or ignore the line, before completing` });
+      }
       await c.query(`update bank_statements set status = 'reconciled', reconciled_at = now() where id = $1 and user_id = $2`, [id, scope]);
       await auditRow(c, scope, user.id, "bank_statement", id, `/finance/v2/bank-statements/${id}/complete`);
       return { id, status: "reconciled", reconciliation: rec };
@@ -409,9 +428,9 @@ export class BankRecService {
   async reconciliation(q: Q, scope: number, st: any, gl: number) {
     const [led] = (await q.query(
       `select coalesce(sum(l.debit - l.credit), 0)::text as bal,
-              coalesce(sum(l.debit) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id)), 0)::text as out_in,
-              coalesce(sum(l.credit) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id)), 0)::text as out_out,
-              count(*) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id))::int as out_n
+              coalesce(sum(l.debit) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id) and not ${REVERSED_PAIR}), 0)::text as out_in,
+              coalesce(sum(l.credit) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id) and not ${REVERSED_PAIR}), 0)::text as out_out,
+              count(*) filter (where not exists (select 1 from bank_matches b where b.journal_line_id = l.id) and not ${REVERSED_PAIR})::int as out_n
          from journal_lines l where l.user_id = $1 and l.account_id = $2 and l.entry_date <= $3::date`, [scope, gl, st.period_to])).rows;
     const [unrec] = (await q.query(
       `select coalesce(sum(amount), 0)::text as s, count(*)::int as n from bank_statement_lines

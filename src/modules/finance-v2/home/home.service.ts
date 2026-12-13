@@ -99,7 +99,9 @@ export class FinanceHomeService {
     const tenantNames = await namesOf(this.pool, scope, "tenants", tenantIds);
     const itemOut = (i: AgingItem) => ({
       type: i.type, id: i.id, number: i.number, contractId: i.contractId, tenantId: i.tenantId,
-      tenantName: (i.tenantId != null ? tenantNames.get(i.tenantId) : null) ?? i.customer ?? null,
+      tenantName: (i.tenantId != null ? tenantNames.get(i.tenantId) : null) ?? i.customer
+        // finance-v2: a contract whose tenant is only a name (no tenants row) — «قريباً» showed «دفعة —» (accountant round 5, 13 Dec, عقاري 8)
+        ?? (i.contractId != null ? ar.dims.get(i.contractId)?.tenantName ?? ahead.dims.get(i.contractId)?.tenantName : null) ?? null,
       propertyId: i.propertyId, dueDate: i.dueDate, remaining: M(i.remaining),
     });
     const overdue = {
@@ -229,7 +231,8 @@ export class FinanceHomeService {
     if (overdueItems.length > 0) todo.push({ key: "overdue", count: overdueTenants.size, amount: overdue.amount, target: "arAging", tone: "amber" });
     if (cash.negative.length > 0) todo.push({ key: "negativeBank", count: cash.negative.length, target: "banksCash", tone: "red" });
     if (controls && controls.failed > 0) todo.push({ key: "controls", count: controls.failed, target: "controls", tone: "red" });
-    if (close) todo.push({ key: "close", count: 1, target: "monthlyClose", tone: "amber" });
+    // finance-v2: only an ended month waits for closing; the current month is not a task yet (accountant round 5, 13 Dec).
+    if (close && close.ended) todo.push({ key: "close", count: 1, target: "monthlyClose", tone: "amber" });
 
     return {
       asOf: today, month, variant, mode: s.mode,
@@ -303,7 +306,11 @@ export class FinanceHomeService {
   private async nextClose(scope: number, today: string) {
     const r = await this.pool.query(
       `select id, fiscal_year, period_no, to_char(starts_on,'YYYY-MM-DD') as starts_on, to_char(ends_on,'YYYY-MM-DD') as ends_on, status
-         from fiscal_periods where user_id = $1 and status = 'open' and starts_on <= $2::date order by starts_on limit 1`, [scope, today]);
+         from fiscal_periods fp where user_id = $1 and status = 'open' and starts_on <= $2::date
+          -- finance-v2: accountant round 5 (13 Dec): months before the ledger's first entry never need closing (the
+          -- close itself skips them since round 4), so the home must not point at them either.
+          and ends_on >= coalesce((select min(e.entry_date) from journal_entries e where e.user_id = fp.user_id), $2::date)
+        order by starts_on limit 1`, [scope, today]);
     const x = r.rows[0];
     if (!x) return null;
     return { periodId: Number(x.id), fiscalYear: x.fiscal_year, periodNo: x.period_no, month: String(x.starts_on).slice(0, 7), startsOn: x.starts_on, endsOn: x.ends_on, ended: x.ends_on < today };

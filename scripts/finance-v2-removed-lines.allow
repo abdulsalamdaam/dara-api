@@ -34,3 +34,9 @@ src/modules/ejar/ejar.import-once.db.spec.ts	f79cb16c90ffb111	CI-1 (spec only): 
 src/modules/billing/billing.module.ts	ac4d3d52d16b37f3	R4-2 (accountant round 4, 10 Dec): the list's Promise.all also reads the earlier vouchers' count and money
 src/modules/billing/billing.module.ts	1cf9df374bfea40e	R4-2: the vouchers tab's cards add the earlier vouchers of an invoice collected in parts
 src/modules/reports/ops/ops-builders.ts	c7efc40b1b3a6c7a	QA 7 (9 Dec): vacant-units cards show the total before the vacant count
+src/modules/billing/billing.module.ts	d31bf73f6c340025	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/billing/billing.module.ts	3d2d9da06458e5da	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/billing/billing.module.ts	9d456a27be3bf48c	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/billing/billing.module.ts	3f65d9d54e0cf277	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/billing/billing.module.ts	31bd570c66f6893d	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/billing/billing.module.ts	bc6de6a71a74ce9a	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers

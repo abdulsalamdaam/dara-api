@@ -392,9 +392,11 @@ export class ArAgingService {
       r.b[it.bucket!] += it.remaining;
       r.items.push(it);
     }
+    const creditContract = new Map<string, number>(); // finance-v2: a credit-only row is named from its credit's contract
     for (const [k, c] of data.credit) {
       if (!keep(c) || c.amount === 0) continue;
       row(k, c.tenantId, by === "contract" ? c.contractId : null).credit += c.amount;
+      if (c.contractId != null && !creditContract.has(k)) creditContract.set(k, c.contractId); // finance-v2:
     }
 
     const tenants = await namesOf(this.pool, scope, "tenants", [...rows.values()].map((r) => r.tenantId!).filter((x) => x != null));
@@ -407,7 +409,10 @@ export class ArAgingService {
       const c = r.contractId != null ? data.dims.get(r.contractId) : undefined;
       // A tenant row with no tenant id (a contract whose tenant is only a name) takes the name from its items' contract
       // (accountant 30 Nov 2026, office note 3: the row showed «—» while R4 named the same contract's tenant).
-      const named = c ?? r.items.map((it) => (it.contractId != null ? data.dims.get(it.contractId) : undefined)).find((x) => x?.tenantName);
+      const named = c ?? r.items.map((it) => (it.contractId != null ? data.dims.get(it.contractId) : undefined)).find((x) => x?.tenantName)
+        // finance-v2: …and a row holding only unapplied credit (receipt vouchers on nothing open yet) from the credit's
+        // contract — the -300 row of accountant round 5 (13 Dec, office 2) had no name.
+        ?? (creditContract.has(r.key) ? data.dims.get(creditContract.get(r.key)!) : undefined);
       return {
         tenantId: r.tenantId,
         tenantName: (r.tenantId != null ? tenants.get(r.tenantId) : null) ?? named?.tenantName ?? r.customer ?? null,
