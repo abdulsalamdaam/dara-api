@@ -15,7 +15,7 @@
  * draft is gated on the first, approving it on the second; see
  * `InvoiceReadiness` for why the ZATCA link is the one thing held back.
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   contractsTable, contractUnitsTable, unitsTable, propertiesTable,
   ownersTable, tenantsTable, zatcaCredentialsTable,
@@ -58,6 +58,12 @@ export interface InvoiceBuyerInput {
   ownerId?: number | null;
   tenantName?: string | null;
   client?: Record<string, unknown> | null;
+  /**
+   * Accountant round 6 (14 Dec, office 5): the office issues the document itself (an agency fee, «فاتورة السعي»), so
+   * the seller is the account, not the contract's landlord. `vat` — the document carries VAT (a tax invoice the office
+   * reports under its own ZATCA link); without VAT nothing is asked of the seller.
+   */
+  sellerAccount?: { vat: boolean } | null;
 }
 
 /**
@@ -146,7 +152,16 @@ async function resolveOwnerId(db: Drizzle, contractId: number): Promise<number |
     .innerJoin(propertiesTable, eq(propertiesTable.id, unitsTable.propertyId))
     .where(eq(contractUnitsTable.contractId, contractId))
     .limit(1);
-  return row?.ownerId ?? null;
+  if (row?.ownerId != null) return row.ownerId;
+  // Accountant round 6 (14 Dec, office 6): ending a contract releases its units (contract_units is emptied), after which
+  // every document on it said «no landlord linked». The landlord captured for the ledger at the contract's start stays.
+  try {
+    const res: any = await db.execute(sql`select owner_id from finance_contract_dims where contract_id = ${contractId} and owner_id is not null limit 1`);
+    const r = (res?.rows ?? res)?.[0];
+    return r?.owner_id != null ? Number(r.owner_id) : null;
+  } catch {
+    return null; // the finance tables are absent on a database without accounting
+  }
 }
 
 /**
@@ -519,6 +534,17 @@ export async function checkInvoiceReadiness(
     if (!tenantIsCompany && blank(tenant.taxNumber)) {
       confirmations.push({ key: "tenantNoVat", entity: "tenant", id: tenant.id, name: tenant.name });
     }
+  }
+
+  /* ── The office as seller (agency fee) — round 6 ── */
+  if (buyer?.sellerAccount) {
+    if (buyer.sellerAccount.vat) {
+      const v = await sellerVatBlocker(db, userId, null);
+      if (v) blockers.push(v);
+      const z = await sellerZatcaBlocker(db, userId, null, null);
+      if (z) blockers.push({ ...z, role: "seller" } as InvoiceBlocker);
+    }
+    return readinessOf(blockers, { confirmations, tenantId, ownerId: await resolveOwnerId(db, contract.id) });
   }
 
   /* ── Landlord (seller) ── */

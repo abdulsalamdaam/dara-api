@@ -528,7 +528,7 @@ describe("finance v2 control checks and the close gate (real Postgres)", { skip:
       assert.equal(byNo(7).checkId, "R11");
       assert.equal(byNo(16).checkId, "R16");
       assert.equal(byNo(1).label, "Journal balanced (total debits = total credits)");
-      assert.deepEqual(ev.additional.map((c) => c.checkId), ["R4", "R5", "R6", "R7", "R22"]);
+      assert.deepEqual(ev.additional.map((c) => c.checkId), ["R4", "R5", "R6", "R7", "R22", "R23"]);
       assert.equal(byNo(17).unit, "count");
       assert.equal(ev.summary.total, 21);
       assert.equal(ev.summary.passed + ev.summary.failed + ev.summary.unavailable, 21);

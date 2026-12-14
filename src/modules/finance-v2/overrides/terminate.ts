@@ -51,6 +51,8 @@ export interface OpenInstallment {
    * was due after a 575 note). `remaining` itself stays the installment's, as everywhere else.
    */
   credited?: string;
+  /** finance-v2: round 6 — the credit notes cover the whole remaining: the row only closes (no collection, no write-off). */
+  settledByCredit?: boolean;
   suggested: DispositionAction;
   allowed: DispositionAction[];
 }
@@ -94,13 +96,18 @@ export async function openInstallments(q: Sql, scope: number, contractId: number
   );
   return rows.map((r: any) => {
     const pastDue = r.due < today;
+    const credited = Math.min(toHalalas(r.remaining), toHalalas(r.credited ?? "0"));
+    // finance-v2: accountant round 6 (14 Dec, note 14) — an installment whose whole remaining is cancelled by a credit
+    // note has nothing to collect or write off: it only closes («collect» of 0 = settled, no money, no entry). A write-off
+    // here expensed 1,000 a second time (JV-2026-000034) and left the tenant a 1,100 credit instead of 100.
+    const settled = credited > 0 && credited >= toHalalas(r.remaining);
     const allowed: DispositionAction[] = ["collect"];
-    if (r.charged || pastDue) allowed.push("write_off");
-    if (!r.invoiced) allowed.push("cancel");
-    const suggested: DispositionAction = r.due > end ? (r.invoiced ? "write_off" : "cancel") : "collect";
+    if (!settled && (r.charged || pastDue)) allowed.push("write_off");
+    if (!settled && !r.invoiced) allowed.push("cancel");
+    const suggested: DispositionAction = settled ? "collect" : r.due > end ? (r.invoiced ? "write_off" : "cancel") : "collect";
     return {
       paymentId: Number(r.id), dueDate: r.due, amount: fromHalalas(toHalalas(r.amount)), collected: fromHalalas(toHalalas(r.collected)),
-      remaining: fromHalalas(toHalalas(r.remaining)), credited: fromHalalas(Math.min(toHalalas(r.remaining), toHalalas(r.credited ?? "0"))), charged: r.charged === true, invoiced: r.invoiced === true, pastDue,
+      remaining: fromHalalas(toHalalas(r.remaining)), credited: fromHalalas(credited), settledByCredit: settled, charged: r.charged === true, invoiced: r.invoiced === true, pastDue,
       suggested: allowed.includes(suggested) ? suggested : "collect", allowed,
     };
   });
@@ -182,6 +189,12 @@ export async function applyDispositions(
     }
     if (d.action === "write_off") {
       if (!actor.canApprove) throw new ForbiddenException("Missing capability: approve");
+      if (o.settledByCredit) {
+        throw new ConflictException({
+          error: "FINANCE_V2_WRITE_OFF_CREDITED", paymentId: d.paymentId,
+          message: "الدفعة مسوّاة بإشعار دائن، لا شيء متبقٍ لشطبه · The installment is settled by a credit note: nothing is left to write off",
+        });
+      }
       if (!o.charged && !o.pastDue) {
         throw new ConflictException({
           error: "FINANCE_V2_WRITE_OFF_UNCHARGED", paymentId: d.paymentId,
@@ -253,7 +266,8 @@ export async function applyDispositions(
         );
         if (f) out.events.push({ sourceType: "payment", sourceId: d.paymentId, event: g.gen <= 1 ? "charge" : `charge:g${g.gen}`, occurredOn: p.due, payload: { rule: "E02", facts: f, paymentIds: [d.paymentId] } });
       }
-      const amount = fromHalalas(toHalalas(o.remaining) + (refundedOn.get(d.paymentId) ?? 0));
+      // finance-v2: round 6 — net of the invoice's credit notes, like a collect (the note already took that part off AR).
+      const amount = fromHalalas(toHalalas(o.remaining) - toHalalas(o.credited ?? "0") + (refundedOn.get(d.paymentId) ?? 0));
       const [w] = await q.rows(
         `insert into finance_write_offs (user_id, tenant_id, contract_id, owner_id, payment_ids, amount, written_off_on, reason, created_by, approved_by)
          values ($1, $2, $3, $4, $5::int[], $6, $7, $8, $9, $9) returning id`,
@@ -326,6 +340,9 @@ async function singleWriteOff(
   q: Sql, scope: number, s: FinanceSettingsRow, contractId: number, o: OpenInstallment, reason: string, actorId: number, today: string,
   out: { writeOffs: Array<{ id: number; paymentId: number; amount: string }> },
 ): Promise<LedgerEvent[]> {
+  if (o.settledByCredit) {
+    throw new ConflictException({ error: "FINANCE_V2_WRITE_OFF_CREDITED", paymentId: o.paymentId, message: "الدفعة مسوّاة بإشعار دائن، لا شيء متبقٍ لشطبه · The installment is settled by a credit note: nothing is left to write off" });
+  }
   if (!o.charged && !o.pastDue) {
     throw new ConflictException({ error: "FINANCE_V2_WRITE_OFF_UNCHARGED", paymentId: o.paymentId, message: "لا يمكن شطب دفعة لم تستحق بعد · An installment not yet due cannot be written off" });
   }
@@ -341,13 +358,14 @@ async function singleWriteOff(
     if (f) events.push({ sourceType: "payment", sourceId: o.paymentId, event: g.gen <= 1 ? "charge" : `charge:g${g.gen}`, occurredOn: p.due, payload: { rule: "E02", facts: f, paymentIds: [o.paymentId] } });
   }
   const [c] = await q.rows(`select tenant_id from contracts where id = $1 and user_id = $2`, [contractId, scope]);
+  const net = fromHalalas(toHalalas(o.remaining) - toHalalas(o.credited ?? "0")); // finance-v2: round 6 — net of credit notes
   const [w] = await q.rows(
     `insert into finance_write_offs (user_id, tenant_id, contract_id, owner_id, payment_ids, amount, written_off_on, reason, created_by, approved_by)
      values ($1, $2, $3, $4, $5::int[], $6, $7, $8, $9, $9) returning id`,
-    [scope, c?.tenant_id ?? null, contractId, cctx?.ownerId ?? null, [o.paymentId], o.remaining, today, reason, actorId],
+    [scope, c?.tenant_id ?? null, contractId, cctx?.ownerId ?? null, [o.paymentId], net, today, reason, actorId],
   );
   await q.exec(`update payments set status = 'cancelled', updated_at = now() where id = $1 and user_id = $2`, [o.paymentId, scope]);
-  events.push(writeOffEvent(Number(w.id), o.remaining, today, cctx, s, o.paymentId));
-  out.writeOffs.push({ id: Number(w.id), paymentId: o.paymentId, amount: o.remaining });
+  events.push(writeOffEvent(Number(w.id), net, today, cctx, s, o.paymentId));
+  out.writeOffs.push({ id: Number(w.id), paymentId: o.paymentId, amount: net });
   return events;
 }

@@ -388,9 +388,22 @@ export async function documentEvents(q: Sql, userId: number, s: FinanceSettingsR
     nature: ownFee ? "other" : undefined, ownFee,
     defaultNature: standalone || d.type === "debit" ? "other" : "rent",
   });
+  let openBefore: string | null = null;
+  if (d.type === "credit" && t.treatment === "agent" && coverage.length && !commission) {
+    // Round 6: the covered installments' gross still uncollected, less earlier confirmed notes on the same invoice.
+    const [o] = await q.rows(
+      `select greatest(0,
+          coalesce((select sum(p.amount) from payments p where p.user_id = $1 and p.id = any($2::int[])), 0)
+        - coalesce((select sum(pc.amount) from payment_collections pc where pc.user_id = $1 and pc.payment_id = any($2::int[]) and pc.collected_date <= $3::date), 0)
+        - coalesce((select sum(n.total) from simple_invoices n where n.user_id = $1 and n.type = 'credit' and n.status = 'confirmed' and n.deleted_at is null
+                     and n.billing_reference = $4 and n.id < $5), 0))::text as open`,
+      [userId, coverage.map((c) => c.paymentId), d.date, d.billing_reference ?? "", d.id],
+    );
+    openBefore = o?.open ?? null;
+  }
   const facts: DocumentFacts = {
     date: d.date, treatment: t.treatment, dims, warnings: [...t.warnings, ...gw], memo: d.number ?? null,
-    documentId: d.id, groups, coverage, deferRent: s.deferRent,
+    documentId: d.id, groups, coverage, deferRent: s.deferRent, ...(openBefore != null ? { openBefore } : {}),
   };
   const paymentIds = coverage.map((c) => c.paymentId);
   let rule: OutboxPayload["rule"];

@@ -91,7 +91,7 @@ export const CONTROL_ROWS: ReadonlyArray<{ no: number; checkId: string; ar: stri
 ];
 
 /** v2's own checks outside his 21, shown beneath them. */
-const ADDITIONAL = ["R4", "R5", "R6", "R7", "R22"];
+const ADDITIONAL = ["R4", "R5", "R6", "R7", "R22", "R23"];
 /** Lists only: never blocks. */
 const INFORMATIONAL = new Set(["R7"]);
 /**

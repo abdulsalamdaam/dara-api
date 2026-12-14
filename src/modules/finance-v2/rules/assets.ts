@@ -104,7 +104,7 @@ export function assetDisposal(f: AssetDisposalFacts): RuleOutput {
     lines.push(line(need(f.accumAccountId, "accumAccountId"), 0, partial, dims, "depreciation to the disposal date"));
   }
   if (acc > 0) lines.push(line(need(f.accumAccountId, "accumAccountId"), acc, 0, dims, "accumulated depreciation removed"));
-  if (proceeds > 0) lines.push({ account: { bank: f.bank ?? {} }, debit: proceeds, credit: 0, dims, memo: "disposal proceeds" });
+  if (proceeds > 0) lines.push({ account: { bank: f.bank ?? {} }, debit: proceeds, credit: 0, dims, memo: "متحصلات بيع الأصل" }); // round 6 (عقاري 21): Arabic, like every other line memo
   lines.push(line(need(f.assetAccountId, "assetAccountId"), 0, cost, dims, "cost removed"));
   const gain = proceeds - (cost - acc);
   if (gain > 0) lines.push(line(need(f.gainAccountId, "gainAccountId"), 0, gain, dims, "gain on disposal"));

@@ -216,7 +216,23 @@ export class BankRecService {
       this.pool.query(`select count(*)::int as n from journal_lines l where ${unmatchedWhere}`, [scope, gl, st.period_to]),
     ]);
     const unmatchedTotal = Number(unmatchedCount.rows[0].n);
+    // Accountant round 6 (14 Dec, office 3): a bank line left unmatched on an EARLIER, completed statement (−25 on
+    // 3–13 Dec) still counts as unrecorded here, but its statement is read-only, so it could not be booked or ignored and
+    // this statement could never complete. Such lines are carried into this statement, with the same actions.
+    const carried = st.status === "reconciled" ? { rows: [] as any[] } : await this.pool.query(
+      `select l.id, l.statement_id, l.line_no, to_char(l.txn_date,'YYYY-MM-DD') as txn_date, l.description, l.reference, l.amount::text as amount,
+              l.running_balance::text as running_balance, l.match_status,
+              to_char(s.period_from,'YYYY-MM-DD') as st_from, to_char(s.period_to,'YYYY-MM-DD') as st_to
+         from bank_statement_lines l join bank_statements s on s.id = l.statement_id and s.user_id = l.user_id
+        where l.user_id = $1 and l.bank_account_id = $2 and l.statement_id <> $3 and s.status = 'reconciled'
+          and l.match_status = 'unmatched' and l.txn_date <= $4::date
+        order by l.txn_date, l.line_no, l.id`, [scope, st.bank_account_id, id, st.period_to]);
     return {
+      carriedLines: carried.rows.map((l: any) => ({
+        id: Number(l.id), statementId: Number(l.statement_id), statementFrom: l.st_from, statementTo: l.st_to, lineNo: l.line_no, txnDate: l.txn_date,
+        description: l.description, reference: l.reference, amount: m(l.amount), runningBalance: m(l.running_balance), matchStatus: l.match_status,
+        groupId: null, journal: [], carried: true,
+      })),
       statement: this.shapeStatement(st),
       lines: lines.rows.map((l: any) => ({
         id: Number(l.id), lineNo: l.line_no, txnDate: l.txn_date, description: l.description, reference: l.reference, amount: m(l.amount),
@@ -266,8 +282,11 @@ export class BankRecService {
            from bank_statement_lines l join bank_statements s on s.id = l.statement_id and s.user_id = l.user_id
           where l.user_id = $1 and l.id = any($2::bigint[]) for update of l`, [scope, sIds])).rows;
       if (sl.length !== sIds.length) throw new NotFoundException({ error: "LINE_NOT_FOUND", message: "Statement line not found" });
-      if (sl.some((x: any) => x.st_status === "reconciled")) throw this.readOnly();
-      if (sl.some((x: any) => x.match_status !== "unmatched")) throw new ConflictException({ error: "ALREADY_MATCHED", message: "A statement line is already matched or ignored" });
+      // An unmatched line of a completed statement may still be matched (round 6: carried into a later statement).
+      if (sl.some((x: any) => x.match_status !== "unmatched")) {
+        if (sl.some((x: any) => x.st_status === "reconciled")) throw this.readOnly();
+        throw new ConflictException({ error: "ALREADY_MATCHED", message: "A statement line is already matched or ignored" });
+      }
       const bankIds = new Set(sl.map((x: any) => Number(x.bank_account_id)));
       if (bankIds.size !== 1) throw new BadRequestException({ error: "BAD_MATCH", message: "The statement lines belong to different bank accounts" });
       const gl = await this.glOf(c, scope, [...bankIds][0]);
@@ -324,10 +343,12 @@ export class BankRecService {
     return withTx(this.pool, async (c) => {
       await c.query(`select pg_advisory_xact_lock($1, $2)`, [scope, LOCK_KEYS.BANK_REC]);
       const r = await c.query(
-        `select b.statement_line_id, s.status from bank_matches b left join bank_statement_lines l on l.id = b.statement_line_id
+        `select b.statement_line_id, s.status, (s.reconciled_at is not null and b.matched_at > s.reconciled_at) as after
+           from bank_matches b left join bank_statement_lines l on l.id = b.statement_line_id
            left join bank_statements s on s.id = l.statement_id where b.user_id = $1 and b.group_id = $2`, [scope, groupId]);
       if (!r.rows.length) throw new NotFoundException({ error: "MATCH_NOT_FOUND", message: "Match not found" });
-      if (r.rows.some((x: any) => x.status === "reconciled")) throw this.readOnly();
+      // Round 6: a match made after its statement was completed (a carried line) can be undone.
+      if (r.rows.some((x: any) => x.status === "reconciled" && x.after !== true)) throw this.readOnly();
       const sIds = r.rows.map((x: any) => x.statement_line_id).filter((x: any) => x != null);
       await c.query(`delete from bank_matches where user_id = $1 and group_id = $2`, [scope, groupId]);
       await c.query(`update bank_statement_lines set match_status = 'unmatched' where user_id = $1 and id = any($2::bigint[])`, [scope, sIds]);
@@ -340,7 +361,8 @@ export class BankRecService {
   async ignore(scope: number, user: AuthUser, lineId: number, ignore: boolean) {
     return withTx(this.pool, async (c) => {
       const l = await this.line(c, scope, lineId, true);
-      if (l.st_status === "reconciled") throw this.readOnly();
+      // Round 6: a still-unmatched line of a completed statement may be ignored (carried into a later statement).
+      if (l.st_status === "reconciled" && !(ignore && l.match_status === "unmatched")) throw this.readOnly();
       if (ignore && l.match_status !== "unmatched") throw new ConflictException({ error: "ALREADY_MATCHED", message: "The line is matched or already ignored" });
       if (!ignore && l.match_status !== "ignored") throw new ConflictException({ error: "NOT_IGNORED", message: "The line is not ignored" });
       await c.query(`update bank_statement_lines set match_status = $3 where user_id = $1 and id = $2`, [scope, lineId, ignore ? "ignored" : "unmatched"]);
@@ -389,7 +411,7 @@ export class BankRecService {
       // such line is booked (create-entry, then matched) or ignored first.
       if (rec.unrecordedBankLines > 0) {
         throw new ConflictException({ error: "FINANCE_V2_UNRECORDED_BANK_LINES", count: rec.unrecordedBankLines, amount: rec.unrecordedBankItems,
-          message: `في الكشف ${rec.unrecordedBankLines} حركة بنكية غير مسجلة (${rec.unrecordedBankItems}): أنشئ لها قيداً وطابقه أو تجاهلها قبل الإكمال`
+          message: `في الكشف (أو مرحّلة من كشف سابق) ${rec.unrecordedBankLines} حركة بنكية غير مسجلة (${rec.unrecordedBankItems}): أنشئ لها قيداً وطابقه أو تجاهلها قبل الإكمال`
             + ` · ${rec.unrecordedBankLines} bank line(s) (${rec.unrecordedBankItems}) are not in the books: create an entry and match it, or ignore the line, before completing` });
       }
       await c.query(`update bank_statements set status = 'reconciled', reconciled_at = now() where id = $1 and user_id = $2`, [id, scope]);

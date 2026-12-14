@@ -562,13 +562,21 @@ class SimpleInvoicesController {
     // remaining balance after an advance), not the full invoice total. A
     // standalone voucher doc (kind receipt/deposit) IS its own amount (total).
     const voucherAgg = ids.length
-      ? await this.db.select({ invoiceId: paymentCollectionsTable.invoiceId, receiptNumber: paymentCollectionsTable.receiptNumber, total: sum(paymentCollectionsTable.amount) })
+      ? await this.db.select({ invoiceId: paymentCollectionsTable.invoiceId, receiptNumber: paymentCollectionsTable.receiptNumber, total: sum(paymentCollectionsTable.amount),
+          // finance-v2: round 6 (14 Dec, notes 2/11/20) — the voucher's own date and method: an invoice stamped by a later
+          // finance-v2: collection (or never stamped: termination, part-collected) left «تاريخ السداد» / method blank.
+          paidDate: sql<string | null>`max(${paymentCollectionsTable.collectedDate})::text`,
+          method: sql<string | null>`(array_agg(${paymentCollectionsTable.method} order by ${paymentCollectionsTable.id} desc))[1]` })
           .from(paymentCollectionsTable).where(inArray(paymentCollectionsTable.invoiceId, ids))
           .groupBy(paymentCollectionsTable.invoiceId, paymentCollectionsTable.receiptNumber)
       : [];
     const voucherMap = new Map<string, number>();
-    for (const v of voucherAgg as Array<{ invoiceId: number | null; receiptNumber: string | null; total: string | null }>) {
-      if (v.invoiceId != null && v.receiptNumber) voucherMap.set(`${v.invoiceId}|${v.receiptNumber}`, Number(v.total ?? 0));
+    const voucherMeta = new Map<string, { paidDate: string | null; method: string | null }>(); // finance-v2: round 6
+    for (const v of voucherAgg as Array<{ invoiceId: number | null; receiptNumber: string | null; total: string | null; paidDate: string | null; method: string | null }>) {
+      if (v.invoiceId != null && v.receiptNumber) {
+        voucherMap.set(`${v.invoiceId}|${v.receiptNumber}`, Number(v.total ?? 0));
+        voucherMeta.set(`${v.invoiceId}|${v.receiptNumber}`, { paidDate: v.paidDate, method: v.method }); // finance-v2: round 6
+      }
     }
 
     // Per-invoice net of confirmed credit/debit notes that REFERENCE it (by
@@ -665,6 +673,11 @@ class SimpleInvoicesController {
       const balanceDue = Math.max(0, round2(netTotal - collected));
       const relatedNotes = r.type === "invoice" ? notesByInvoice.get(r.number) ?? [] : [];
       if (wantVoucherStats && !r.receiptNumber && r.effReceipt) r.receiptNumber = r.effReceipt; // finance-v2: round 5 — its latest voucher
+      if (wantVoucherStats && !isVoucherDoc && r.receiptNumber) { // finance-v2: round 6 — the voucher row reads its own collection's date/method
+        const m = voucherMeta.get(`${r.id}|${r.receiptNumber}`);
+        if (m?.paidDate) r.paidDate = m.paidDate;
+        if (m?.method) r.paymentMethod = m.method;
+      }
       return { ...r, collectedAmount: collected, voucherAmount, notesAdjustment, netTotal, balanceDue, linkedInvoiceNumber, linkedInvoiceId, relatedNotes, settledByDues }; // finance-v2: R4-3 settledByDues; C-1 linkedInvoiceId
     });
     if (wantVoucherStats && ids.length) { // finance-v2: R4-2
@@ -881,6 +894,8 @@ class SimpleInvoicesController {
     @Query("paymentId") paymentId?: string,
     @Query("tenantId") buyerTenantId?: string,
     @Query("ownerId") buyerOwnerId?: string,
+    @Query("seller") seller?: string, // finance-v2: round 6 — "account": the office issues it (agency fee)
+    @Query("vat") vat?: string,
   ) {
     const uid = scopeId(user);
     let id = foreignKeyId(contractId, "رقم العقد");
@@ -904,6 +919,7 @@ class SimpleInvoicesController {
       tenantId: foreignKeyId(buyerTenantId, "رقم المستأجر"),
       ownerId: foreignKeyId(buyerOwnerId, "رقم المؤجر"),
       client: buyerOwnerId ? { kind: "landlord" } : null,
+      sellerAccount: seller === "account" ? { vat: vat === "1" || vat === "true" } : null, // finance-v2: round 6
     });
   }
 

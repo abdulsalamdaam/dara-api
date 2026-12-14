@@ -29,6 +29,7 @@ import { clientMoneyPosition } from "../client-money";
  *  R20  Closed-period documents documents dated in a closed period    vs  0
  *  R21  Postable accounts       lines on group accounts               vs  0
  *  R22  No negative cash        cash / bank accounts below zero       vs  0   (a warning: "attention", never blocks)
+ *  R23  Write-offs within open  installments whose write-off exceeds what was left after collections and credit notes  vs  0
  */
 
 export const EXTRA_LABELS: Record<string, { ar: string; en: string }> = {
@@ -46,6 +47,7 @@ export const EXTRA_LABELS: Record<string, { ar: string; en: string }> = {
   R20: { ar: "لا توجد مستندات بتاريخ داخل فترة مقفلة", en: "No documents dated inside a closed period" },
   R21: { ar: "كل سطور القيود على حسابات تقبل الترحيل", en: "Every journal line is on a postable account" },
   R22: { ar: "لا يوجد حساب نقدي برصيد سالب", en: "No cash or bank account with a negative balance" },
+  R23: { ar: "لا يوجد شطب أكبر من متبقي الدفعة (بعد التحصيل والإشعارات الدائنة)", en: "No write-off larger than the installment's remaining (after collections and credit notes)" },
 };
 
 export const LIST_LIMIT = 200;
@@ -105,6 +107,7 @@ export class ExtraChecks {
     if (want("R20")) out.push(mk("R20", "closed_period_documents", await this.r20(scope, asOf)));
     if (want("R21")) out.push(mk("R21", "postable_accounts", await this.r21(scope, asOf)));
     if (want("R22")) out.push(mk("R22", "no_negative_cash", await this.r22(scope, asOf)));
+    if (want("R23")) out.push(mk("R23", "write_off_within_remaining", await this.r23(scope, asOf)));
     return out;
   }
 
@@ -432,6 +435,50 @@ export class ExtraChecks {
       explanations: rows.length ? [{ code: "negative_total", count: rows.length, amount: money(total) }] : [],
       notes: ["warning only: never blocks the period close"],
     };
+  }
+
+  // ─── R23 (accountant round 6, 14 Dec 2026, note 15) ───
+  /**
+   * A termination wrote off 1,000 on an installment a credit note had already brought to zero: AR and the tenant
+   * balances moved together, so R1 still matched (16 of 16). Here every installment with a write-off is checked:
+   * collections + Ejar part-payments + write-offs + confirmed credit notes on the invoice that covers it alone must not
+   * exceed the installment. The excess is the over-cleared amount.
+   */
+  async r23(scope: number, asOf: string): Promise<CheckBody> {
+    const r = (await this.pool.query(
+      `with wo as (select w.payment_ids[1] as pid, sum(w.amount) as amt, max(w.written_off_on) as on
+                     from finance_write_offs w where w.user_id = $1 and cardinality(w.payment_ids) = 1 and w.written_off_on <= $2::date group by 1)
+       select p.id, p.contract_id, c.contract_number, t.name as tenant_name, to_char(p.due_date,'YYYY-MM-DD') as due, to_char(wo.on,'YYYY-MM-DD') as written_off_on,
+              p.amount::text as amount, wo.amt::text as written_off,
+              coalesce((select sum(pc.amount) from payment_collections pc where pc.payment_id = p.id and pc.user_id = p.user_id and pc.collected_date <= $2::date), 0)::text as collected,
+              coalesce((select greatest(0, es.reported_amount) from finance_ejar_settlements es
+                         where es.payment_id = p.id and es.user_id = p.user_id and es.reported_status = 'partially_paid'), 0)::text as ejar,
+              coalesce((select sum(cn.total) from simple_invoices cn
+                          join simple_invoices si on si.user_id = cn.user_id and si.number = cn.billing_reference
+                         where cn.user_id = p.user_id and cn.type = 'credit' and cn.status = 'confirmed' and cn.deleted_at is null
+                           and coalesce(cn.issue_date, cn.confirmed_at::date) <= $2::date
+                           and si.type = 'invoice' and si.status = 'confirmed' and si.deleted_at is null
+                           and coalesce(si.kind, 'invoice') in ('invoice','manual','rent_receipt')
+                           and (case when jsonb_array_length(coalesce(si.payment_ids, '[]'::jsonb)) > 0
+                                     then si.payment_ids = jsonb_build_array(p.id) else si.payment_id = p.id end)), 0)::text as credited
+         from wo join payments p on p.id = wo.pid and p.user_id = $1
+         left join contracts c on c.id = p.contract_id and c.user_id = p.user_id
+         left join tenants t on t.id = c.tenant_id and t.user_id = c.user_id
+        order by p.due_date, p.id`, [scope, asOf])).rows;
+    const rows: any[] = [];
+    let total = 0;
+    for (const x of r) {
+      const over = h(x.collected) + h(x.ejar) + h(x.written_off) + h(x.credited) - h(x.amount);
+      if (over <= 0) continue;
+      total += over;
+      rows.push({
+        paymentId: Number(x.id), contractId: x.contract_id == null ? null : Number(x.contract_id), contractNumber: x.contract_number ?? null,
+        tenantName: x.tenant_name ?? null, dueDate: x.due, writtenOffOn: x.written_off_on, amount: money(h(x.amount)), collected: money(h(x.collected)),
+        credited: money(h(x.credited)), writtenOff: money(h(x.written_off)), excess: money(over),
+      });
+    }
+    return countCheck(rows.length, rows, rows.length ? [{ code: "over_cleared", count: rows.length, amount: money(total) }] : [],
+      ["collections + credit notes + write-offs per installment vs the installment amount"]);
   }
 
   private async names(scope: number, table: "owners" | "tenants", ids: number[]) {

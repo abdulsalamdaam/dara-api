@@ -352,7 +352,8 @@ class ContractsController {
         propertyParkings: propertiesTable.parkings,
         propertyCityLookupId: propertiesTable.cityLookupId,
         propertyDistrict: propertiesTable.district,
-        propertyTotalUnits: propertiesTable.totalUnits,
+        // Accountant round 6 (14 Dec, عقاري 17): the typed «total units» is often left 0 — fall back to the units on file.
+        propertyTotalUnits: sql<number>`coalesce(nullif(${propertiesTable.totalUnits}, 0), (select count(*)::int from units u2 where u2.property_id = ${propertiesTable.id} and u2.deleted_at is null))`,
       })
       .from(contractUnitsTable)
       .innerJoin(unitsTable, eq(unitsTable.id, contractUnitsTable.unitId))
@@ -824,6 +825,14 @@ class ContractsController {
       dateOnly(e.dueDate, `تاريخ الدفعة ${i + 1} في الجدول المخصص`);
     }
 
+    // Accountant round 6 (14 Dec, notes 4 and 16): a contract saved with the tenant's details but no tenantId (API
+    // callers, imports) left the party on the contract only — «المستأجرون» showed 0 and a credit note on it said «no
+    // tenant linked to the contract». Such a contract is linked to the account's tenant with that ID number (or phone),
+    // or to a new tenant record built from the same details.
+    if (!isDraft && body.tenantId == null && typeof tenantName === "string" && tenantName.trim() && tenantName !== "—") {
+      body.tenantId = await this.linkTenantByDetails(ownerId, body, tenantName.trim());
+    }
+
     const values: Record<string, unknown> = {
       userId: ownerId,
       tenantId: body.tenantId ?? null,
@@ -1125,6 +1134,27 @@ class ContractsController {
     }
 
     return inserted.length;
+  }
+
+
+  /** Round 6: the tenant record for a contract that carries only the tenant's details (see create). */
+  private async linkTenantByDetails(scope: number, body: any, name: string): Promise<number | null> {
+    const idNo = typeof body.tenantIdNumber === "string" && body.tenantIdNumber.trim() ? body.tenantIdNumber.trim() : null;
+    const phone = typeof body.tenantPhone === "string" && body.tenantPhone.trim() ? body.tenantPhone.trim() : null;
+    const match = [idNo ? eq(tenantsTable.nationalId, idNo) : null, !idNo && phone ? eq(tenantsTable.phone, phone) : null].filter(Boolean) as any[];
+    if (match.length) {
+      const [hit] = await this.db.select({ id: tenantsTable.id }).from(tenantsTable)
+        .where(and(eq(tenantsTable.userId, scope), isNull(tenantsTable.deletedAt), ...match))
+        .orderBy(desc(tenantsTable.id)).limit(1);
+      if (hit) return Number(hit.id);
+    }
+    const type = body.tenantType === "company" ? "company" : "individual";
+    const [t] = await this.db.insert(tenantsTable).values({
+      userId: scope, name, type, nationalId: idNo, phone, email: body.tenantEmail ?? null, taxNumber: body.tenantTaxNumber ?? null,
+      address: body.tenantAddress ?? null, postalCode: body.tenantPostalCode ?? null, additionalNumber: body.tenantAdditionalNumber ?? null,
+      buildingNumber: body.tenantBuildingNumber ?? null, isDemo: "false",
+    } as any).returning({ id: tenantsTable.id });
+    return t ? Number(t.id) : null;
   }
 
   @Post()

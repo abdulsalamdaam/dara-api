@@ -369,7 +369,10 @@ export class ArAgingService {
     const by: "tenant" | "contract" = q.groupBy === "contract" ? "contract" : "tenant";
     const f = await scopedFilters(this.pool, scope, q, ["ownerId", "propertyId", "tenantId"]);
     const s = await settingsOf(this.pool, scope);
-    const data = await this.openItems(scope, asOf, by);
+    // Accountant round 6 (14 Dec, عقاري 18): on its due date an installment is not charged yet (the recognizer charges the
+    // day after, dated the due date), so the report showed it while the ledger did not (−1,000). Same cut as R1.
+    const today = riyadhToday();
+    const data = await this.openItems(scope, asOf, by, asOf >= today ? { installmentsDueBefore: today } : {});
     const keep = (x: { tenantId: number | null; ownerId: number | null; propertyId: number | null }) =>
       (f.tenantId == null || x.tenantId === f.tenantId) && (f.ownerId == null || x.ownerId === f.ownerId) && (f.propertyId == null || x.propertyId === f.propertyId);
 

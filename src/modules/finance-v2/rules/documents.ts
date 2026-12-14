@@ -177,6 +177,16 @@ export function creditNote(f: DocumentFacts, s: PostState): RuleOutput {
     }));
   }
   lines.push(...cr(arOf(f.treatment), gross, dims, { docClass }));
+  // Accountant round 6 (14 Dec, office 8): a note on an invoice already collected left 2121 untouched (CRN-000002, 100 on
+  // a paid RR-000003): the landlord's share had moved to 2121 at collection, so the part beyond what was still open
+  // comes off 2121 — the tenant's credit is now landlord money owed back, no longer available to transfer.
+  if (f.treatment === "agent" && f.openBefore != null) {
+    const fromPayable = gross - Math.min(gross, Math.max(0, toHalalas(f.openBefore)));
+    if (fromPayable > 0) {
+      lines.push(...dr(sys(SYS.lp), fromPayable, dims, { docClass }));
+      lines.push(...cr(sys(SYS.lpu), fromPayable, dims, { docClass }));
+    }
+  }
   return { lines, warnings: dedupe(warnings), effects: [], date: f.date, memo: f.memo ?? null };
 }
 
