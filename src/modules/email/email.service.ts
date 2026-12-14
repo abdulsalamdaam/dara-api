@@ -2,7 +2,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { rolesTable, usersTable } from "@dara/database";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
-import { STAFF_ROLE_KEYS } from "../../common/permissions";
+import { ADMIN_NOTIFY_ROLE_KEYS } from "../../common/permissions";
 import { resolvePackage, isBillingCycle, parseCycle, CYCLE_LABEL_AR, type BillingCycle } from "../../common/packages";
 
 /**
@@ -1075,7 +1075,7 @@ export class EmailService {
         .from(usersTable)
         .innerJoin(rolesTable, eq(usersTable.roleId, rolesTable.id))
         .where(and(
-          inArray(rolesTable.key, STAFF_ROLE_KEYS as unknown as string[]),
+          inArray(rolesTable.key, ADMIN_NOTIFY_ROLE_KEYS as unknown as string[]),
           isNull(rolesTable.companyId),
           isNull(rolesTable.deletedAt),
           eq(usersTable.isActive, true),

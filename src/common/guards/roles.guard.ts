@@ -21,4 +21,26 @@ export function RolesGuard(...allowed: Array<AuthUser["role"]>): Type<CanActivat
 }
 
 export const AdminGuard = RolesGuard("admin", "super_admin");
-export const SuperAdminGuard = RolesGuard("super_admin");
+const SuperAdminOnly = RolesGuard("super_admin");
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * The admin console's guard. `super_admin` gets everything; `admin_viewer`
+ * (Dara staff with view-only access) gets the same routes for reading only,
+ * and any change is refused.
+ */
+@Injectable()
+export class SuperAdminGuard implements CanActivate {
+  private readonly inner = new SuperAdminOnly();
+  canActivate(ctx: ExecutionContext): boolean {
+    const req = ctx.switchToHttp().getRequest<Request & { user?: AuthUser }>();
+    if (req.user?.role === "admin_viewer") {
+      if (req.user.ownerUserId != null || req.user.ownerScopeId != null) throw new ForbiddenException("Forbidden");
+      if (!READ_METHODS.has(String(req.method).toUpperCase())) {
+        throw new ForbiddenException({ error: "حسابك للاطلاع فقط، لا يمكنه إجراء تعديلات", code: "VIEW_ONLY" });
+      }
+      return true;
+    }
+    return (this.inner as CanActivate).canActivate(ctx) as boolean;
+  }
+}

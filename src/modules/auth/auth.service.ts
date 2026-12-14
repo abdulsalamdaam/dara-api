@@ -333,7 +333,7 @@ export class AuthService {
       throw new UnauthorizedException("بريد إلكتروني أو كلمة مرور غير صحيحة");
     }
 
-    const adminRoles = ["super_admin", "admin"];
+    const adminRoles = ["super_admin", "admin", "admin_viewer"];
     if (!adminRoles.includes(user.role)) {
       if (user.accountStatus === "pending") {
         throw new ForbiddenException({ error: "حسابك قيد المراجعة، يرجى انتظار موافقة المشرف", code: "PENDING" });
@@ -416,7 +416,7 @@ export class AuthService {
 
     // Mirror the password-flow account-status checks so suspended users
     // can't bypass moderation by switching to email OTP.
-    const isAdminRole = user.roleKey === "super_admin" || user.roleKey === "admin";
+    const isAdminRole = user.roleKey === "super_admin" || user.roleKey === "admin" || user.roleKey === "admin_viewer";
     // Self-serve sign-up: a registration that never entered its verification
     // code may sign in instead — the login code proves the same inbox, and
     // verifying it activates the account (verifyEmailOtp).
@@ -589,7 +589,7 @@ export class AuthService {
     // pending or rejected account — and bumped its token version doing so.
     // The guard refused that token on the next request, but a login must not
     // succeed at all for an account that cannot use it.
-    const isAdminRole = user.roleKey === "super_admin" || user.roleKey === "admin";
+    const isAdminRole = user.roleKey === "super_admin" || user.roleKey === "admin" || user.roleKey === "admin_viewer";
     if (!isAdminRole) {
       if (user.accountStatus === "pending") {
         throw new ForbiddenException({ error: "حسابك قيد المراجعة، يرجى انتظار موافقة المشرف", code: "PENDING" });

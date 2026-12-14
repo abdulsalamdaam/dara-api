@@ -925,6 +925,7 @@ export async function ensureSchema(): Promise<void> {
       const presets: Array<{ key: string; perms: readonly string[]; labelAr: string; labelEn: string }> = [
         { key: "super_admin", perms: ALL_PERMISSIONS, labelAr: "مدير النظام", labelEn: "Super Admin" },
         { key: "admin",       perms: ROLE_PRESETS.admin, labelAr: "مشرف",         labelEn: "Admin" },
+        { key: "admin_viewer", perms: ROLE_PRESETS.admin_viewer, labelAr: "اطلاع فقط", labelEn: "View only" },
         { key: "user",        perms: ROLE_PRESETS.user,  labelAr: "مالك / مدير",  labelEn: "Owner / Manager" },
         { key: "demo",        perms: ROLE_PRESETS.demo,  labelAr: "تجريبي",       labelEn: "Demo" },
       ];

@@ -26,6 +26,11 @@ class SupportController {
     return user.role === "super_admin" || user.role === "admin";
   }
 
+  /** Staff who may read every ticket: the admins plus a view-only viewer (who cannot reply). */
+  private canReadAll(user: AuthUser) {
+    return this.isAdmin(user) || user.role === "admin_viewer";
+  }
+
   /**
    * Support tickets - the admin console sees every account's, a customer sees
    * only their own.
@@ -42,7 +47,7 @@ class SupportController {
   async list(@CurrentUser() user: AuthUser, @Query() rawQuery: any) {
     const paged = wantsPagination(rawQuery);
     const q = listQuerySchema.parse(rawQuery ?? {});
-    const admin = this.isAdmin(user);
+    const admin = this.canReadAll(user);
     const dir = q.order === "asc" ? asc : desc;
 
     /**
@@ -133,7 +138,7 @@ class SupportController {
 
   @Get("open-count")
   async openCount(@CurrentUser() user: AuthUser) {
-    if (!this.isAdmin(user)) return { count: 0 };
+    if (!this.canReadAll(user)) return { count: 0 };
     // Counted by the database. This used to SELECT every open ticket and
     // return `rows.length` - the right number, paid for by dragging the whole
     // open queue across the wire to produce it.
@@ -160,7 +165,7 @@ class SupportController {
     const tid = parseInt(id, 10);
     const [ticket] = await this.db.select().from(supportTicketsTable).where(eq(supportTicketsTable.id, tid));
     if (!ticket) throw new NotFoundException("التذكرة غير موجودة");
-    if (!this.isAdmin(user) && ticket.userId !== user.id) throw new ForbiddenException("غير مصرح");
+    if (!this.canReadAll(user) && ticket.userId !== user.id) throw new ForbiddenException("غير مصرح");
     const messages = await this.db.select().from(supportMessagesTable)
       .where(eq(supportMessagesTable.ticketId, tid)).orderBy(supportMessagesTable.createdAt);
     return { ticket, messages };

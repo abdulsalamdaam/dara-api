@@ -112,8 +112,11 @@ const FULL_TENANT_ADMIN: Permission[] = [
  * gets everything except platform-level admin operations; `user` is a tenant-
  * facing landlord with full property control; `demo` is read-only.
  */
-export const ROLE_PRESETS: Record<"super_admin" | "admin" | "user" | "demo", Permission[]> = {
+export const ROLE_PRESETS: Record<"super_admin" | "admin" | "admin_viewer" | "user" | "demo", Permission[]> = {
   super_admin: ALL_PERMISSIONS,
+  // Dara staff who may look at the admin console but change nothing: every
+  // SuperAdminGuard route is open to it for GET/HEAD only (roles.guard.ts).
+  admin_viewer: [PERMISSIONS.ADMIN_DASHBOARD, PERMISSIONS.SUPPORT_VIEW],
   admin: [
     ...FULL_TENANT_ADMIN,
     PERMISSIONS.SUPPORT_RESPOND,
@@ -272,7 +275,10 @@ export const EMPLOYEE_PRESETS: Record<string, { labelAr: string; labelEn: string
 /**
  * Role keys belonging to Dara's own staff rather than to a customer account.
  */
-export const STAFF_ROLE_KEYS = ["super_admin", "admin"] as const;
+export const STAFF_ROLE_KEYS = ["super_admin", "admin", "admin_viewer"] as const;
+
+/** Staff who receive the platform's admin notification emails (a view-only viewer does not). */
+export const ADMIN_NOTIFY_ROLE_KEYS = ["super_admin", "admin"] as const;
 
 /**
  * Is this row a customer account (a "company" in the admin portal) rather than
