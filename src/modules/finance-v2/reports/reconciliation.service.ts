@@ -181,8 +181,10 @@ export class ReconciliationService {
       : new Set<number>();
     const notCharged = uncharged.filter((x) => !charged.has(x.id));
     const pending = await this.outboxOpen(scope, asOf);
+    // Accountant, 15 Dec 2026 (note 29): totals that agree (−4,975 = −4,975, a tenant's prepaid credit) with the split by
+    // tenant differing showed «يوجد فرق» next to 0.00. That is a warning ("attention" → result "warning"), not a failure.
     return mk("R1", "ar_control", {
-      status: cmp.l === cmp.s && !cmp.rows.length ? "ok" : "difference",
+      status: !cmp.rows.length ? (cmp.l === cmp.s ? "ok" : "difference") : cmp.l === cmp.s ? "attention" : "difference",
       ledger: money(cmp.l), subLedger: money(cmp.s), difference: money(cmp.l - cmp.s), rows: cmp.rows,
       explanations: [
         { code: "outbox_pending_or_failed", count: pending, amount: null },
@@ -337,7 +339,6 @@ export class ReconciliationService {
         expl("maintenance_estimates_deducted_by_dues_report", maint),
         expl("commission_cash_E16", await byRule(["E16"])),
         expl("commission_credit_notes_E36", await byRule(["E36"])),
-        expl("forfeited_deposits_kept_for_landlord_E11", await byRule(["E11"])),
         expl("owner_expenses_charged_to_company", companyExp.rows.map((x: any) => ({ ownerId: x.owner_id, amount: fromHalalas(h(x.amt)) }))),
         expl("agency_fee_collections_excluded", agf.rows.map((x: any) => ({ ownerId: x.owner_id, amount: fromHalalas(h(x.amt)) }))),
         expl("unresolved_landlords_in_dues_report", unresolved),
@@ -445,10 +446,14 @@ export class ReconciliationService {
     }
     for (const e of (await this.pool.query(
       `select e.amount::text as amount, e.expense_date, to_char((e.created_at at time zone 'Asia/Riyadh')::date, 'YYYY-MM-DD') as created,
-              d.gross_amount::text as gross, to_char(d.expense_on, 'YYYY-MM-DD') as expense_on, d.bank_account_id
+              d.gross_amount::text as gross, to_char(d.expense_on, 'YYYY-MM-DD') as expense_on, d.bank_account_id,
+              (select to_char(max(je.entry_date), 'YYYY-MM-DD') from journal_entries je
+                where je.user_id = e.user_id and je.source_type = 'expense' and je.source_id = e.id and je.is_late and je.reversal_of is null) as late_on
          from expenses e left join finance_expense_details d on d.expense_id = e.id and d.user_id = e.user_id
         where e.user_id = $1 and e.deleted_at is null`, [scope])).rows) {
-      const d = e.expense_on ?? parseBusinessDate(e.expense_date) ?? e.created;
+      // Note 33 (15 Dec 2026): an expense dated in a closed month is booked on the next open month's first day — read the
+      // date the ledger has, or the closed month shows a cash difference the moment it is entered.
+      const d = e.late_on ?? e.expense_on ?? parseBusinessDate(e.expense_date) ?? e.created;
       if (d <= asOf) put({ bankAccountId: e.bank_account_id }, -h(e.gross ?? e.amount));
     }
     // Supplier payment vouchers (E39 Cr BANK on paid_on; a void reverses on its void date, never before the payment).

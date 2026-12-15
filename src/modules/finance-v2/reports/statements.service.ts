@@ -252,7 +252,11 @@ export class StatementsService {
       const amt = m.credit - m.debit;
       bal += amt;
       const type = StatementsService.typeOf(m, LANDLORD_TYPES);
-      summary[type] = (summary[type] ?? 0) + amt;
+      // Accountant, 15 Dec 2026 (note 34): a voided supplier bill / expense showed «مصروفات −20,500» and «قيود عكسية
+      // +20,000» in the summary — the owner read a 20,500 charge. Its reversal now nets in the expenses line (−500);
+      // the line itself still says «عكس».
+      const bucket = type === "reversal" && m.rule && LANDLORD_TYPES[m.rule] === "expense" ? "expense" : type;
+      summary[bucket] = (summary[bucket] ?? 0) + amt;
       if (type === "rent_collected") byProperty.set(m.propertyId, (byProperty.get(m.propertyId) ?? 0) + amt);
       const v = split.get(m.entryId);
       const e = m.sourceType === "expense" ? exp.get(m.sourceId) : m.sourceType === "supplier_bill" ? bills.get(m.sourceId) : undefined;

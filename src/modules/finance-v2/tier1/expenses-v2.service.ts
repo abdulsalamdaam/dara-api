@@ -110,7 +110,7 @@ export class ExpensesV2Service {
     private readonly banks: BankAccountsService,
   ) {}
 
-  async list(scope: number, q: any): Promise<{ rows: ExpenseV2Out[]; total: number; page: number; pageSize: number; totals: { gross: string; net: string; vat: string } }> {
+  async list(scope: number, q: any): Promise<{ rows: ExpenseV2Out[]; total: number; page: number; pageSize: number; totals: { gross: string; net: string; vat: string; vatRecoverable: string } }> {
     const page = Math.max(1, Number(q?.page) || 1);
     const pageSize = Math.min(500, Math.max(1, Number(q?.pageSize) || 50));
     const conds = ["e.user_id = $1", "e.deleted_at is null"];
@@ -127,14 +127,17 @@ export class ExpensesV2Service {
     const where = conds.join(" and ");
     const [cnt] = (await this.pool.query(
       `select count(*)::int as n, coalesce(sum(coalesce(d.gross_amount, e.amount)), 0)::text as g, coalesce(sum(coalesce(d.net_amount, e.amount)), 0)::text as n2,
-              coalesce(sum(coalesce(d.vat_amount, 0)), 0)::text as v
+              coalesce(sum(coalesce(d.vat_amount, 0)), 0)::text as v,
+              coalesce(sum(coalesce(d.vat_amount, 0)) filter (where d.vat_recoverable), 0)::text as vr
          from expenses e left join finance_expense_details d on d.expense_id = e.id and d.user_id = e.user_id where ${where}`, params)).rows;
     params.push(pageSize, (page - 1) * pageSize);
     const rows = await this.pool.query(`${this.selectSql(where)} order by coalesce(d.expense_on::text, e.expense_date) desc nulls last, e.id desc
       limit $${params.length - 1} offset $${params.length}`, params);
     return {
       rows: rows.rows.map((r: any) => this.shape(r)), total: cnt.n, page, pageSize,
-      totals: { gross: fromHalalas(toHalalas(cnt.g)), net: fromHalalas(toHalalas(cnt.n2)), vat: fromHalalas(toHalalas(cnt.v)) },
+      totals: { gross: fromHalalas(toHalalas(cnt.g)), net: fromHalalas(toHalalas(cnt.n2)), vat: fromHalalas(toHalalas(cnt.v)),
+        // Note 27 (15 Dec 2026): the «ضريبة المدخلات» card counted non-recoverable VAT too (65.22 marked «لا تُسترد»).
+        vatRecoverable: fromHalalas(toHalalas(cnt.vr)) },
     };
   }
 
@@ -156,7 +159,7 @@ export class ExpensesV2Service {
   }
 
   async create(scope: number, user: { id: number }, body: any): Promise<ExpenseV2Out> {
-    const out = await withTx(this.pool, async (c) => this.get(scope, await this.insert(c, scope, user, body, "/finance/v2/expenses"), c));
+    const out = await withTx(this.pool, async (c) => this.get(scope, await this.insert(c, scope, user, body, "/finance/v2/expenses", true), c));
     this.emitter.kick(scope);
     return out;
   }
@@ -190,9 +193,10 @@ export class ExpensesV2Service {
     return { ownerId: n.ownerId, net: fromHalalas(n.net), vat: fromHalalas(n.vat), gross: fromHalalas(n.gross) };
   }
 
-  private async insert(c: Fv2Client, scope: number, user: { id: number }, body: any, source: string): Promise<number> {
+  private async insert(c: Fv2Client, scope: number, user: { id: number }, body: any, source: string, confirmLate = false): Promise<number> {
     const n = await this.normalise(c, scope, body, null);
     await this.assertPeriodNotLocked(c, scope, n.expenseOn);
+    if (confirmLate) await this.assertLateConfirmed(c, scope, n.expenseOn, body);
     const ins = await c.query(
       `insert into expenses (user_id, property_id, owner_id, category, amount, expense_date, notes) values ($1, $2, $3, $4, $5, $6, $7) returning id`,
       [scope, n.propertyId, n.ownerId, n.category, fromHalalas(n.gross), n.expenseOn, n.notes],
@@ -248,6 +252,7 @@ export class ExpensesV2Service {
       };
       const n = await this.normalise(c, scope, merged, det.bank_account_id ?? null);
       await this.assertPeriodNotLocked(c, scope, n.expenseOn);
+      await this.assertLateConfirmed(c, scope, n.expenseOn, body);
       const rev = Number(det.revision);
       await c.query(
         `update expenses set property_id = $3, owner_id = $4, category = $5, amount = $6, expense_date = $7, notes = $8, updated_at = now()
@@ -289,6 +294,30 @@ export class ExpensesV2Service {
     // …and no more than the landlord's own money in trust (another landlord's money is not his; an edit nets its reversal).
     await assertTrustCovers(c, scope, { events }, { ...guard, cap: { kind: "landlords" } });
     for (const ev of events) await this.emitter.emit({ fv2: true, userId: scope, tx: c as any }, ev);
+  }
+
+  /**
+   * Accountant, final Offices report 15 Dec 2026 (note 33): an expense dated in a CLOSED month is posted on the first
+   * day of the next open month (late posting) — correct, but it happened silently. The form now asks first: without
+   * `acceptLatePosting: true` a save dated in a closed period is refused with 409 PERIOD_CLOSED_LATE_POSTING carrying
+   * the date the entry will take; the form shows it and saves again with the flag. The Excel import is not asked
+   * (its dry run lists the rows), so only `create` and `update` call this.
+   */
+  private async assertLateConfirmed(c: Q, scope: number, date: string, body: any): Promise<void> {
+    if (body?.acceptLatePosting === true) return;
+    const r = await c.query(
+      `select status, to_char(ends_on, 'YYYY-MM-DD') as ends_on, to_char(starts_on, 'YYYY-MM') as month
+         from fiscal_periods where user_id = $1 and starts_on <= $2::date and ends_on >= $2::date`, [scope, date]);
+    const p = r.rows[0];
+    if (!p || p.status !== "closed") return;
+    const next = await c.query(
+      `select to_char(starts_on, 'YYYY-MM-DD') as d from fiscal_periods where user_id = $1 and starts_on > $2::date and status = 'open' order by starts_on limit 1`,
+      [scope, p.ends_on]);
+    const postingDate: string = next.rows[0]?.d ?? new Date(Date.parse(`${p.ends_on}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+    throw new ConflictException({
+      error: "PERIOD_CLOSED_LATE_POSTING", closedMonth: p.month, postingDate,
+      message: `شهر ${p.month} مقفل؛ سيُرحّل قيد هذا المصروف بتاريخ ${postingDate} · The month ${p.month} is closed; this expense will be posted on ${postingDate}`,
+    });
   }
 
   private async assertPeriodNotLocked(c: Q, scope: number, date: string): Promise<void> {

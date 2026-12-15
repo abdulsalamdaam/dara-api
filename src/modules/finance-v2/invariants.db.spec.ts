@@ -564,14 +564,14 @@ async function assertBalanced(env: LegacyEnv, U: number, fail: (m: string) => ne
 
 /**
  * The part of an R3 difference its explanations account for (ledger − legacy dues):
- *  - E11 a forfeited deposit kept for the landlord is landlord money in 2121; the dues report ignores forfeits;
+ *  - (E11, a forfeited deposit kept for the landlord, is in the dues report since 15 Dec 2026 — note 24 — so it is no difference)
  *  - E36 a commission credit note gives the landlord back commission; the dues report sums every confirmed
  *    commission-kind document as commission, credit notes included, so it moves the other way: twice the note.
  * Any other explanation with items is not accounted for here, so it leaves a residual and fails the sequence.
  */
 function explainedR3(c: any): number {
   const sum = (code: string) => (c.explanations.find((e: any) => e.code === code)?.items ?? []).reduce((t: number, i: any) => t + h(i.amount), 0);
-  return sum("forfeited_deposits_kept_for_landlord_E11") + 2 * sum("commission_credit_notes_E36");
+  return 2 * sum("commission_credit_notes_E36");
 }
 
 async function assertReconciled(rec: ReconciliationService, U: number, mode: string, phase: string, fail: (m: string) => never) {

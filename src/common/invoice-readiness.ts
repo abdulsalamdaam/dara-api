@@ -327,7 +327,10 @@ function buyerBlockers(buyer: {
 }, opts?: { consumerIdOptional?: boolean }): string[] {
   const missing: string[] = [];
   if (blank(buyer.name)) missing.push("name");
-  if (blank(buyer.email)) missing.push("email");
+  // Accountant, 15 Dec 2026 (question 32): an individual's invoice is a simplified (B2C) one — ZATCA asks for no buyer
+  // email, and Ejar-imported tenants often have none, so AGF-000002 / EQ-000001 could not be invoiced. Optional for
+  // an individual; still required for a company (or a buyer whose type is not stated).
+  if (blank(buyer.email) && String(buyer.type ?? "").trim() !== "individual") missing.push("email");
   if (blank(buyer.phone)) missing.push("phone");
   // CR for a company, national ID or iqama for an individual. ZATCA's BT-46 on
   // a standard invoice, and the only way to tell two same-named customers apart
@@ -503,6 +506,8 @@ export async function checkInvoiceReadiness(
   } else {
     const missing: string[] = [];
     for (const f of PARTY_REQUIRED) {
+      // Question 32 (15 Dec 2026): no email needed from an individual tenant (simplified invoice); see buyerBlockers.
+      if (f === "email" && tenant.type === "individual") continue;
       const v = f === "idNumber" ? tenant.nationalId : (tenant as Record<string, unknown>)[f];
       if (blank(v)) missing.push(f);
     }

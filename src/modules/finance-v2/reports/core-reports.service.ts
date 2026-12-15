@@ -409,12 +409,21 @@ export class CoreReportsService {
     const bills = new Map((await fetch(src("supplier_bill"), `select id, number from supplier_bills where user_id = $1 and id = any($2::int[])`)).map((r: any) => [r.id, r]));
     const spays = new Map((await fetch(src("supplier_payment"), `select id, number from supplier_payments where user_id = $1 and id = any($2::int[])`)).map((r: any) => [r.id, r]));
     const assets = new Map((await fetch(src("fixed_asset"), `select id, number from fixed_assets where user_id = $1 and id = any($2::int[])`)).map((r: any) => [r.id, r]));
+    // Accountant, 15 Dec 2026 (note 28): a deposit refund (E10) is emitted on the deposit voucher, so the cash book named
+    // the refund «سند قبض RV-000001». Name it by its own payment voucher (finance_deposit_refunds.number, e.g. RFND-0001).
+    const isRefund = (r: any) => r.sourceType === "simple_invoice" && /(^|:)deposit_refunded$/.test(String(r.event ?? ""));
+    const refunds = new Map<number, { number: string; contract_id: number }>();
+    for (const x of await fetch(idsOf(isRefund, (r) => r.sourceId),
+      `select distinct on (v) v as voucher_id, r.number, r.contract_id from finance_deposit_refunds r cross join unnest(r.voucher_ids) v
+        where r.user_id = $1 and v = any($2::int[]) order by v, r.id desc`)) refunds.set(Number(x.voucher_id), x);
     const source = rows.map((r) => {
       const type = r.sourceType as string;
       const id = r.sourceId as number;
       const miss = { type, id, number: null, route: null, exists: false };
       switch (type) {
         case "simple_invoice": {
+          const rf = isRefund(r) ? refunds.get(id) : undefined;
+          if (rf) return { type: "deposit_refund", id, number: rf.number, route: `/dashboard/contracts?id=${rf.contract_id}`, exists: true };
           const d = docs.get(id);
           return d ? { type, id, number: d.number, route: `/dashboard/invoices?id=${id}`, exists: true } : miss;
         }

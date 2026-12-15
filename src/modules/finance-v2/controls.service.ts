@@ -117,6 +117,8 @@ function resultOf(status: string, id: string): ControlRow["result"] {
   if (status === "not_applicable") return "not_applicable";
   if (status === "unavailable") return "unavailable";
   if (WARNING.has(id)) return "warning";
+  // R1 with equal totals but a different split by tenant (note 29, 15 Dec 2026): a warning, never a block.
+  if (id === "R1" && status === "attention") return "warning";
   return INFORMATIONAL.has(id) ? "pass" : "fail";
 }
 

@@ -158,9 +158,20 @@ export async function dashboardV2(q: Sql, scope: number, legacy: any, today = ri
                from payments p where p.user_id = $1 and p.deleted_at is null and coalesce(p.description, '') <> $3) x`,
     [scope, today, DEPOSIT_DESC],
   );
+  // Accountant, final Offices report 15 Dec 2026 (note 31): the home card «الإيرادات الشهرية» showed the collections
+  // (25,300) — the same figure as «التحصيل هذا الشهر» — while the income statement said 450 (the office's commission).
+  // The card now reads the ledger: revenue accounts, credit − debit, dated in the current Riyadh month (no closing entries).
+  const [rev] = await q.rows(
+    `select coalesce(sum(l.credit - l.debit), 0)::text as amt
+       from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+       join accounts a on a.id = l.account_id and a.user_id = l.user_id
+      where l.user_id = $1 and a.type = 'revenue' and e.origin <> 'closing' and to_char(l.entry_date, 'YYYY-MM') = $2`,
+    [scope, month],
+  );
   return {
     ...legacy,
     monthlyRevenue: Number(fromHalalas(thisMonth)),
+    ledgerRevenueThisMonth: Number(fromHalalas(H(rev?.amt))),
     collectedTotal: Number(fromHalalas(total)),
     pendingDue: Number(fromHalalas(H(st?.pending_amt))),
     overduePaymentsCount: Number(st?.overdue_n ?? 0),
