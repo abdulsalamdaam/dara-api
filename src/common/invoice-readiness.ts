@@ -143,7 +143,17 @@ const ADDRESS_REQUIRED = ["street", "buildingNumber", "district", "city", "posta
 
 const blank = (v: unknown) => v == null || String(v).trim() === "";
 
-/** Landlord (owner) for a contract: contract → unit → property → owner. */
+/**
+ * Landlord (owner) for a contract: contract → unit → property → owner, else the
+ * landlord the ledger captured at the contract's start (an ended contract has
+ * released its units). Exported so the ZATCA submission resolves the seller the
+ * same way the gate does (accountant 16 Dec: an invoice on an ended contract
+ * passed the gate, then was reported «landlord not linked» and never sent).
+ */
+export async function resolveContractOwnerId(db: Drizzle, contractId: number): Promise<number | null> {
+  return resolveOwnerId(db, contractId);
+}
+
 async function resolveOwnerId(db: Drizzle, contractId: number): Promise<number | null> {
   const [row] = await db
     .select({ ownerId: propertiesTable.ownerId })
@@ -544,9 +554,13 @@ export async function checkInvoiceReadiness(
   /* ── The office as seller (agency fee) — round 6 ── */
   if (buyer?.sellerAccount) {
     if (buyer.sellerAccount.vat) {
-      const v = await sellerVatBlocker(db, userId, null);
+      // The office signs as the account's seller — the account-level row, else its own landlord record
+      // (`is_account_holder`), which is what the settings tab links. Asking only for the account-level row
+      // kept «جهة إصدار الفاتورة» red after the office was linked (accountant 16 Dec).
+      const sellerId = await resolveStandaloneSellerId(db, userId);
+      const v = await sellerVatBlocker(db, userId, sellerId);
       if (v) blockers.push(v);
-      const z = await sellerZatcaBlocker(db, userId, null, null);
+      const z = await sellerZatcaBlocker(db, userId, sellerId, null);
       if (z) blockers.push({ ...z, role: "seller" } as InvoiceBlocker);
     }
     return readinessOf(blockers, { confirmations, tenantId, ownerId: await resolveOwnerId(db, contract.id) });

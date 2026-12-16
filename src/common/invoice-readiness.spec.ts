@@ -15,8 +15,9 @@ import {
   contractsTable, contractUnitsTable, zatcaCredentialsTable,
 } from "@dara/database";
 import {
-  checkInvoiceReadiness, checkSellerLink, eInvoiceBuyerBlockers, resolveStandaloneSellerId,
+  checkInvoiceReadiness, checkSellerLink, eInvoiceBuyerBlockers, resolveStandaloneSellerId, resolveContractOwnerId,
 } from "./invoice-readiness";
+import { sql } from "drizzle-orm";
 
 const HAS_DB = !!process.env.DATABASE_URL;
 class Rollback extends Error {}
@@ -558,5 +559,48 @@ test("a seller with no VAT number is still asked to link", { skip: !HAS_DB && "D
     const b = await checkSellerLink(tx, userId, sellerId);
     assert.ok(b, "an unlinked seller must be refused here too");
     assert.equal(b!.action, "zatca_settings");
+  });
+});
+
+// ── Accountant 16 Dec (verification round 2) ────────────────────────────────
+
+test("an ended contract (units released) still resolves its landlord, so its invoice is filed under him", { skip: !HAS_DB && "DATABASE_URL not set" }, async () => {
+  // INV-000002 on EQ-000004 passed the gate, then was reported «landlord not linked» and never sent:
+  // the submission looked the landlord up through contract_units, which ending a contract empties.
+  let resolved: number | null = -1;
+  await withScenario({ zatca: "onboarded" }, async ({ tx, contractId, ownerId }) => {
+    await tx.delete(contractUnitsTable).where(eq(contractUnitsTable.contractId, contractId));
+    await tx.execute(sql`insert into finance_contract_dims (contract_id, user_id, owner_id) values (${contractId}, ${userId}, ${ownerId})`);
+    resolved = await resolveContractOwnerId(tx, contractId);
+  }, (r, { ownerId }) => {
+    assert.equal(resolved, ownerId, "the submission resolves the same landlord the gate checked");
+    assert.equal(r.ok, true, `expected ready, got: ${JSON.stringify(r.blockers)}`);
+  });
+});
+
+test("an agency fee is not blocked on the office seller once the office's own landlord record is linked", { skip: !HAS_DB && "DATABASE_URL not set" }, async () => {
+  // The settings tab links the office through its account-holder landlord row; the gate asked only for an
+  // account-level row, so «جهة إصدار الفاتورة» stayed red after linking and AGF-000002 had been reported.
+  let fee: Awaited<ReturnType<typeof checkInvoiceReadiness>> | null = null;
+  let before: Awaited<ReturnType<typeof checkInvoiceReadiness>> | null = null;
+  await withScenario({ zatca: "onboarded" }, async ({ tx, contractId }) => {
+    const [holder] = await tx.insert(ownersTable).values({
+      userId, name: "المكتب", type: "company", idNumber: "7000000001", phone: "+966500000009", email: "office@test.local",
+      taxNumber: "300000000000099", ...completeAddress, status: "active", isAccountHolder: true,
+    } as never).returning();
+    before = await checkInvoiceReadiness(tx, userId, contractId, { sellerAccount: { vat: true } } as never);
+    await tx.insert(zatcaCredentialsTable).values({
+      userId, ownerId: holder!.id, activeEnvironment: "sandbox",
+      sellerName: "Office", sellerVatNumber: "300000000000099",
+      sellerStreet: "S", sellerBuildingNo: "1", sellerDistrict: "D", sellerCity: "R", sellerPostalZone: "12211",
+      serialNumber: "1-Dara|2-Test|3-0009", organizationIdentifier: "300000000000099",
+      organizationUnitName: "Test Unit", locationAddress: "Riyadh", industryCategory: "Real Estate", commonName: "Dara Office",
+      sandboxCertPem: "CERT", sandboxPrivateKeyEnc: "KEY", sandboxBinarySecurityToken: "TOKEN", sandboxSecretEnc: "SECRET",
+    } as never);
+    fee = await checkInvoiceReadiness(tx, userId, contractId, { sellerAccount: { vat: true } } as never);
+  }, () => {
+    const seller = (r: typeof fee) => r!.blockers.filter((b) => b.role === "seller");
+    assert.ok(seller(before).length > 0, "unlinked office: the seller is a blocker");
+    assert.deepEqual(seller(fee), [], `linked office: no seller blocker, got ${JSON.stringify(fee!.blockers)}`);
   });
 });

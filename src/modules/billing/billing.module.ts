@@ -26,7 +26,7 @@ import type { AuthUser } from "../../common/guards/jwt-auth.guard";
 import { PermissionsGuard, RequirePermissions } from "../../common/permissions.decorator";
 import { PERMISSIONS } from "../../common/permissions";
 import { scopeId } from "../../common/scope";
-import { checkInvoiceReadiness, eInvoiceBuyerBlockers, isOnboarded, readinessMessage, resolveStandaloneSellerId, type InvoiceBlocker, type InvoiceReadiness } from "../../common/invoice-readiness";
+import { checkInvoiceReadiness, eInvoiceBuyerBlockers, isOnboarded, readinessMessage, resolveContractOwnerId, resolveStandaloneSellerId, type InvoiceBlocker, type InvoiceReadiness } from "../../common/invoice-readiness";
 import { acceptsCustomExemptionText, buyerIdScheme, exemptionReasonConflicts, exemptionReasonFor, isVatCategory, normalizeExemptionReasonText, unexplainedExemptLines, type VatCategory } from "../../common/vat-exemption";
 import { AppLogService } from "../../common/logging/app-log.service";
 import { foreignKeyId, requiredForeignKeyId } from "../../common/validation";
@@ -2223,15 +2223,9 @@ class SimpleInvoicesController {
    */
   private async resolveOwnerId(uid: number, contractId: number | null): Promise<number | null> {
     if (!contractId) return resolveStandaloneSellerId(this.db, uid);
-    const [row] = await this.db
-      .select({ ownerId: propertiesTable.ownerId })
-      .from(contractUnitsTable)
-      .innerJoin(unitsTable, eq(unitsTable.id, contractUnitsTable.unitId))
-      .innerJoin(propertiesTable, eq(propertiesTable.id, unitsTable.propertyId))
-      .where(eq(contractUnitsTable.contractId, Number(contractId)))
-      .limit(1);
-    void uid;
-    return row?.ownerId ?? null;
+    // The gate's own resolver: an ended contract has no units left, and the old
+    // unit-only lookup then reported its invoices «not linked» (accountant 16 Dec).
+    return resolveContractOwnerId(this.db, Number(contractId));
   }
 
   /** ZATCA invoice lines from a billing doc's items. Each item may carry an

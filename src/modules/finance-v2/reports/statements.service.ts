@@ -236,7 +236,8 @@ export class StatementsService {
       landlord: { id: o.id, name: o.name, taxNumber: o.tax_number ?? null, idNumber: o.id_number ?? null, isAccountHolder: o.is_account_holder === true },
       account: { id: acct.id, name: acct.name ?? null },
     };
-    if (principal) return { ...base, ...(await this.performance(scope, ownerId, from, to, lang)) };
+    // The performance view reads revenue off the ledger date, so it says which date that is (accountant 16 Dec, note 6).
+    if (principal) return { ...base, rentRevenueBasis: s.rentRevenueBasis, ...(await this.performance(scope, ownerId, from, to, lang)) };
 
     const lp = await this.accountIds(scope, ["landlord_payable"]);
     const opening = -(await this.balanceBefore(scope, lp, "owner_id", ownerId, from, false));

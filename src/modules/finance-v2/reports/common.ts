@@ -58,7 +58,7 @@ export async function scopedFilters(pool: Fv2Pool, scope: number, q: Record<stri
 export async function settingsOf(pool: Fv2Pool, scope: number) {
   const r = await pool.query(
     `select accounting_mode as mode, fiscal_year_start_month as sm, vat_filing_frequency as freq, input_vat_method as ivm,
-            to_char(ledger_go_live_date, 'YYYY-MM-DD') as go_live
+            to_char(ledger_go_live_date, 'YYYY-MM-DD') as go_live, rent_revenue_basis as rrb
        from finance_settings where account_user_id = $1`, [scope]);
   const s = r.rows[0] ?? {};
   return {
@@ -67,6 +67,8 @@ export async function settingsOf(pool: Fv2Pool, scope: number) {
     frequency: (s.freq ?? "quarterly") as "monthly" | "quarterly",
     inputVatMethod: (s.ivm ?? "direct_plus_ratio") as "direct_plus_ratio" | "direct_only",
     goLive: (s.go_live ?? null) as string | null,
+    /** When rent revenue is booked: on its due date (accrual) or on collection (cash, the عقاري default). */
+    rentRevenueBasis: (s.rrb === "cash" ? "cash" : "accrual") as "cash" | "accrual",
   };
 }
 
