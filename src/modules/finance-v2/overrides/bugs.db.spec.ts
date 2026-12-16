@@ -439,6 +439,33 @@ describe("fv2 §9 bug decisions on the real legacy routes (real Postgres)", { sk
     assert.equal(bad.n, 0, "nothing failed to post");
   });
 
+  it("E10: a second contract's deposit refund gets the next RFND number and its own refund record (accountant 16 Dec)", async () => {
+    const [u] = await on.q(`insert into units (property_id, unit_number) values ($1, 'RF2') returning id`, [fOn.s.propA]);
+    const c: any = await on.contracts.create(user, {
+      unitIds: [u.id], tenantId: fOn.s.tenant, tenantName: "Synthetic Tenant", startDate: firstOf(-1), endDate: lastOf(3),
+      monthlyRent: "1000", paymentFrequency: "monthly", vatEnabled: false,
+      depositAmount: "1500", depositStatus: "collected", depositMethod: "bank_transfer", depositDueDate: firstOf(-1),
+    });
+    await drain(on);
+    const open = await on.q(`select id from payments where contract_id = $1 and deleted_at is null and status::text <> 'paid' order by due_date`, [c.id]);
+    const before = (await on.q(`select number from finance_deposit_refunds where user_id = $1`, [U])).map((r: any) => r.number);
+    assert.ok(before.length >= 1, "the earlier test refunded c7");
+    const res: any = await on.contracts.terminate(approver, String(c.id), {
+      mode: "cancelled", deposit: "refund", refundMethod: "bank_transfer",
+      dispositions: open.map((p: any) => ({ paymentId: p.id, action: "cancel" })),
+    });
+    assert.equal(res.success, true);
+    const [dr] = await on.q(`select number, amount::text as amount from finance_deposit_refunds where contract_id = $1`, [c.id]);
+    assert.ok(dr, "the refund has its own record");
+    assert.equal(dr.amount, "1500.00");
+    assert.ok(!before.includes(dr.number), `a new number, not ${dr.number} again`);
+    if (res.refundNumber) assert.equal(res.refundNumber, dr.number, "the message names the same voucher");
+    await drain(on);
+    const [e] = await on.q(`select payload->'facts'->>'memo' as memo from journal_entries where user_id = $1 and event = 'deposit_refunded'
+                              and (payload->'facts'->'dims'->>'contractId')::int = $2`, [U, c.id]);
+    assert.match(e.memo, new RegExp(dr.number));
+  });
+
   it("E7: a standalone write-off clears the remaining of a charged installment; mark-as-paid stays refused", async () => {
     const r: any = await ctl(on).writeOffs(req(), { paymentIds: [fOn.p4], reason: "synthetic" });
     assert.deepEqual(r.writeOffs.map((w: any) => [w.paymentId, w.amount]), [[fOn.p4, "3900.00"]]);

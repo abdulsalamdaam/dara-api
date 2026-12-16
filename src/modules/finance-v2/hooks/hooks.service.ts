@@ -390,7 +390,13 @@ export class FinanceV2Hooks {
         let pv: string | null = null;
         if (refunded.length) {
           const [c] = await q.rows(`select tenant_id from contracts where id = $1 and user_id = $2`, [contractId, ctx.userId]);
-          pv = info.refundNumber ?? (await this.nextRefundNumber(q, ctx.userId));
+          pv = info.refundNumber ?? null;
+          // Never reuse a number another refund already holds (the insert below would silently skip and the entry would carry it twice).
+          if (pv) {
+            const [taken] = await q.rows(`select 1 from finance_deposit_refunds where user_id = $1 and number = $2 and contract_id <> $3`, [ctx.userId, pv, contractId]);
+            if (taken) pv = null;
+          }
+          pv ??= await this.nextRefundNumber(q, ctx.userId);
           await q.exec(
             `insert into finance_deposit_refunds (user_id, contract_id, tenant_id, owner_id, voucher_ids, amount, refunded_on, method, number, created_by, bank_account_id)
              values ($1, $2, $3, $4, $5::int[], $6, $7, $8, $9, $10, $11) on conflict (user_id, number) do nothing`,

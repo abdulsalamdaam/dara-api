@@ -1911,17 +1911,25 @@ class ContractsController {
     return { deposit, advance, installments, depositVoucherIds, depositVoucherTotal };
   }
 
-  /** Next per-account disbursement-voucher (سند صرف) number: RFND-0001, … */
+  /**
+   * Next per-account disbursement-voucher (سند صرف) number: RFND-0001, …
+   * Counts both the legacy refund collections AND the finance-v2 deposit
+   * refunds: a voucher-deposit refund writes no collection row, so counting
+   * collections alone handed the next terminate RFND-0001 again (accountant
+   * 16 Dec, contract 712).
+   */
   private async nextRefundNumber(ownerId: number): Promise<string> {
-    const rows = await this.db.select({ rn: paymentCollectionsTable.receiptNumber })
-      .from(paymentCollectionsTable)
-      .where(and(eq(paymentCollectionsTable.userId, ownerId), ilike(paymentCollectionsTable.receiptNumber, "RFND-%")));
-    let max = 0;
-    for (const r of rows) {
-      const m = /RFND-(\d+)/.exec(r.rn || "");
-      if (m) max = Math.max(max, parseInt(m[1], 10));
-    }
-    return `RFND-${String(max + 1).padStart(4, "0")}`;
+    const res: any = await this.db.execute(sql`
+      select coalesce(max(n), 0) as m from (
+        select cast(substring(receipt_number from 'RFND-([0-9]+)') as integer) as n
+          from payment_collections where user_id = ${ownerId} and receipt_number ilike 'RFND-%'
+        union all
+        select cast(substring(number from 'RFND-([0-9]+)') as integer)
+          from finance_deposit_refunds where user_id = ${ownerId} and number ilike 'RFND-%'
+      ) x
+    `);
+    const rows = Array.isArray(res) ? res : (res?.rows ?? []);
+    return `RFND-${String(Number(rows?.[0]?.m ?? 0) + 1).padStart(4, "0")}`;
   }
 
   /** Settlement preview — the collected buckets the cancel dialog asks about. */
