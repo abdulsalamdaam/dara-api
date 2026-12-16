@@ -119,6 +119,8 @@ function resultOf(status: string, id: string): ControlRow["result"] {
   if (WARNING.has(id)) return "warning";
   // R1 with equal totals but a different split by tenant (note 29, 15 Dec 2026): a warning, never a block.
   if (id === "R1" && status === "attention") return "warning";
+  // R20 with only late entries already posted into an open period (16 Dec 2026, note 8): a warning, never a block.
+  if (id === "R20" && status === "attention") return "warning";
   return INFORMATIONAL.has(id) ? "pass" : "fail";
 }
 

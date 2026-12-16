@@ -492,8 +492,14 @@ describe("finance v2 control checks and the close gate (real Postgres)", { skip:
       const r = await check(u, "R20");
       assert.deepEqual([r.status, r.ledger], ["difference", "2"]);
       assert.deepEqual(r.rows.map((x: any) => [x.kind, x.entryId == null ? null : Number(x.entryId), x.documentDate]), [["late_entry", Number(late.id), "2026-01-25"], ["queued_event", null, "2026-01-26"]]);
-      // Once February (where the late entry sits) is closed as well, it is accepted history.
+      // Accountant 16 Dec (note 8): with the queued event gone, the late entry alone — already posted into open
+      // February on purpose — is a warning ("attention"), never a block.
       await q(`update ledger_outbox set status = 'dismissed' where user_id = $1 and source_id = 880001`, [u]);
+      const w = await check(u, "R20");
+      assert.deepEqual([w.status, w.ledger], ["attention", "1"]);
+      const row = (await controls.evaluate(u, ASOF, "en", "2026-05-01")).checks.find((c) => c.checkId === "R20")!;
+      assert.deepEqual([row.result, row.blocking], ["warning", false]);
+      // Once February (where the late entry sits) is closed as well, it is accepted history.
       await q(`update fiscal_periods set status = 'closed', closed_at = now() where user_id = $1 and starts_on = '2026-02-01'`, [u]);
       assert.equal((await check(u, "R20")).status, "ok");
       await q(`update fiscal_periods set status = 'open', closed_at = null where user_id = $1 and starts_on in ('2026-01-01', '2026-02-01')`, [u]);

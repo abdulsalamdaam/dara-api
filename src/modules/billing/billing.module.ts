@@ -1168,9 +1168,9 @@ class SimpleInvoicesController {
             eq(simpleInvoicesTable.billingReference, ref), eq(simpleInvoicesTable.status, "confirmed"),
             isNull(simpleInvoicesTable.deletedAt)));
         const creditable = round2(round2(Number(refInv.total)) - round2(Number(prior?.total ?? 0)));
-        if (creditable <= 0.01) throw new BadRequestException(`تم إصدار إشعارات دائنة بكامل قيمة الفاتورة ${ref}`);
+        if (creditable <= 0.01) throw new BadRequestException(`صدرت إشعارات دائنة بكامل قيمة ${ref}، فلا يتبقى عليه شيء لإشعار جديد · Credit notes already cover the full amount of ${ref}; nothing is left to credit`);
         if (total > creditable + 0.01) {
-          throw new BadRequestException(`قيمة الإشعار الدائن تتجاوز المتبقي من الفاتورة ${ref} (${creditable.toFixed(2)})`);
+          throw new BadRequestException(`قيمة الإشعار الدائن (${total.toFixed(2)}) أكبر من المتبقي على ${ref} بعد الإشعارات السابقة (${creditable.toFixed(2)}) · The credit note (${total.toFixed(2)}) is more than what is left on ${ref} after earlier credit notes (${creditable.toFixed(2)})`);
         }
       }
     }

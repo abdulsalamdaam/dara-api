@@ -221,7 +221,10 @@ export class StatementsService {
 
     const o = (await this.pool.query(
       `select id, name, tax_number, id_number, is_account_holder from owners where user_id = $1 and id = $2`, [scope, ownerId])).rows[0];
-    const acct = (await this.pool.query(`select id, name from users where id = $1`, [scope])).rows[0] ?? { id: scope, name: null };
+    // The header names the office (its company record), not the person who signed up (accountant 16 Dec, note 4).
+    const acct = (await this.pool.query(
+      `select u.id, coalesce(nullif(trim(c.name), ''), u.name) as name from users u left join companies c on c.id = u.company_id and c.deleted_at is null
+        where u.id = $1`, [scope])).rows[0] ?? { id: scope, name: null };
     const principal = o.is_account_holder === true || s.mode === "owner";
     const base = {
       report: "landlord-statement",

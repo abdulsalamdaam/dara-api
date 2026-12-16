@@ -26,7 +26,7 @@ import { clientMoneyPosition } from "../client-money";
  *  R17  Duplicate numbers       count of repeated document numbers    vs  0
  *  R18  Rent invoices linked    rent invoices with no installment     vs  0
  *  R19  Due, not invoiced       installments due with no document     vs  0
- *  R20  Closed-period documents documents dated in a closed period    vs  0
+ *  R20  Closed-period documents documents dated in a closed period    vs  0   (late entries already posted: a warning)
  *  R21  Postable accounts       lines on group accounts               vs  0
  *  R22  No negative cash        cash / bank accounts below zero       vs  0   (a warning: "attention", never blocks)
  *  R23  Write-offs within open  installments whose write-off exceeds what was left after collections and credit notes  vs  0
@@ -392,7 +392,12 @@ export class ExtraChecks {
         where o.user_id = $1 and o.status in ('pending','failed') and o.occurred_on <= $2::date
           and exists (select 1 from fiscal_periods fp where fp.user_id = o.user_id and fp.status <> 'open' and o.occurred_on between fp.starts_on and fp.ends_on)
        order by 6, 2`, [scope, asOf]);
-    return countCheck(r.rowCount ?? 0, r.rows);
+    // Accountant 16 Dec (note 8): a late entry was posted into an open period on purpose (the expense form asks first,
+    // 15 Dec note 33) — it is shown for review as a warning and never blocks closing that open period. An event still
+    // queued with a date in a closed period has not been posted anywhere yet, and that does block.
+    const body = countCheck(r.rowCount ?? 0, r.rows);
+    if (body.status === "difference" && r.rows.every((x: any) => x.kind === "late_entry")) body.status = "attention";
+    return body;
   }
 
   // ─── R21 (#21) ───
