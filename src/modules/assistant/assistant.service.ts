@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, BeforeApplicationShutdown, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import Anthropic from "@anthropic-ai/sdk";
 import type pg from "pg";
 import { createAuxPool, getPool } from "@dara/database";
@@ -26,7 +26,10 @@ const MAX_STEPS = 14;
 const MAX_TOKENS = 32_000;
 /** A chat whose last request was this big should be continued in a new chat. */
 const CONTEXT_LIMIT = 350_000;
-const STALE_RUN_MS = 15 * 60_000;
+/** A running chat touches updated_at every HEARTBEAT_MS; one silent for STALE_RUN_MS lost its server (a deploy). */
+const HEARTBEAT_MS = 20_000;
+const STALE_RUN_MS = 90_000;
+const STALE_SQL = `(status = 'running' and updated_at < now() - interval '90 seconds')`;
 
 /** USD per million tokens: input, output, cache read, cache write (5-minute). */
 const PRICES: Record<string, [number, number, number, number]> = {
@@ -57,12 +60,13 @@ const envLabel = () => {
 export interface StaffUser { id: number; role: string; email: string }
 
 @Injectable()
-export class AssistantService implements OnModuleInit {
+export class AssistantService implements OnModuleInit, OnModuleDestroy, BeforeApplicationShutdown {
   private readonly log = new Logger("AdminAssistant");
   private roPool: pg.Pool | null = null;
   private roleReady = false;
   private client: Anthropic | null = null;
   private readonly running = new Set<number>();
+  private heartbeat: NodeJS.Timeout | null = null;
 
   get model() { return process.env.ASSISTANT_MODEL || DEFAULT_MODEL; }
   get capUsd() { const n = Number(process.env.ASSISTANT_MONTHLY_CAP_USD); return Number.isFinite(n) && n > 0 ? n : 50; }
@@ -70,8 +74,14 @@ export class AssistantService implements OnModuleInit {
   private get pool() { return getPool(); }
 
   async onModuleInit() {
-    // A run that was in flight when the previous container stopped will never finish.
-    await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where status = 'running'`).catch(() => undefined);
+    // Deploys overlap: the old container may still be answering while this one boots, so only
+    // runs whose heartbeat has stopped are given up on here (getSession/listSessions do the same later).
+    await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where ${STALE_SQL}`).catch(() => undefined);
+    this.heartbeat = setInterval(() => {
+      if (!this.running.size) return;
+      this.pool.query(`update assistant_sessions set updated_at = now() where id = any($1::int[]) and status = 'running'`, [[...this.running]]).catch(() => undefined);
+    }, HEARTBEAT_MS);
+    this.heartbeat.unref?.();
     const client = await this.pool.connect().catch(() => null);
     if (!client) return;
     try {
@@ -83,6 +93,14 @@ export class AssistantService implements OnModuleInit {
     } finally {
       client.release();
     }
+  }
+
+  onModuleDestroy() { if (this.heartbeat) clearInterval(this.heartbeat); }
+
+  /** Stopping (a deploy): close our in-flight chats now instead of leaving them "running". */
+  async beforeApplicationShutdown() {
+    if (!this.running.size) return;
+    await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where id = any($1::int[]) and status = 'running'`, [[...this.running]]).catch(() => undefined);
   }
 
   private ro() { return (this.roPool ??= createAuxPool(2, "assistant read-only pool")); }
@@ -148,6 +166,7 @@ export class AssistantService implements OnModuleInit {
 
   async listSessions(user: StaffUser, scope: "mine" | "all") {
     const all = scope === "all" && user.role === "super_admin";
+    await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where ${STALE_SQL}`).catch(() => undefined);
     const { rows } = await this.pool.query(`
       select s.id, s.user_id as "userId", u.name as "userName", u.email as "userEmail", s.title, s.status,
              s.created_at as "createdAt", s.updated_at as "updatedAt",
@@ -260,7 +279,7 @@ export class AssistantService implements OnModuleInit {
     const claim = await this.pool.query(
       `update assistant_sessions set status = 'running', last_error = null, updated_at = now(),
               title = case when title = '' then $2 else title end
-       where id = $1 and status <> 'running' returning id`, [sessionId, titleOf(msg) || "مرفقات"]);
+       where id = $1 and (status <> 'running' or updated_at < now() - interval '90 seconds') returning id`, [sessionId, titleOf(msg) || "مرفقات"]);
     if (!claim.rowCount) throw new BadRequestException({ error: "المساعد ما زال يعمل على رسالتك السابقة", code: "ASSISTANT_BUSY" });
     await this.repairDangling(sessionId);
     if (ids.length) await this.pool.query(`update assistant_uploads set session_id = $1 where id = any($2::int[])`, [sessionId, ids]);
