@@ -1,3 +1,4 @@
+import { expandBrandTags } from "./assistant.brand";
 import type Anthropic from "@anthropic-ai/sdk";
 import type pg from "pg";
 import { BLOCKED_TABLES, SENSITIVE_COLUMN, runAssistantQuery } from "./assistant.db-role";
@@ -78,7 +79,7 @@ export const ASSISTANT_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: "create_document",
-    description: "Save a document the user can open and download: a PDF (report, letter, summary) or a visual design (screen mockup, poster, social image). Give a complete self-contained HTML page following the file rules in your instructions.",
+    description: "Save a document the user can open and download: a PDF (report, letter, summary) or a visual design (screen mockup, poster, social image). Give a complete self-contained HTML page following the file rules in your instructions. Use <dara-logo> and <dara-pattern> for the real brand assets.",
     input_schema: {
       type: "object",
       properties: {
@@ -163,7 +164,7 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
       case "create_document": {
         const kind = input?.kind === "design" ? "design" : "pdf";
         const title = String(input?.title ?? "").slice(0, 160) || (kind === "pdf" ? "مستند" : "تصميم");
-        const html = sanitizeHtml(input?.html);
+        const html = expandBrandTags(sanitizeHtml(input?.html));
         if (html.length < 20) return { result: "the html is empty", isError: true };
         const { rows } = await ctx.appPool.query<{ id: number }>(
           `insert into assistant_files (session_id, user_id, kind, title, body) values ($1, $2, $3, $4, $5) returning id`,

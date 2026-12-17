@@ -21,7 +21,7 @@ const MAX_SESSION_UPLOAD_BYTES = 20 * 1024 * 1024;
  * (ASSISTANT_MONTHLY_CAP_USD, default $50) no further call is made until the month turns.
  */
 
-export const DEFAULT_MODEL = "claude-sonnet-5-5";
+export const DEFAULT_MODEL = "claude-opus-5-5";
 const MAX_STEPS = 14;
 const MAX_TOKENS = 32_000;
 /** A chat whose last request was this big should be continued in a new chat. */
@@ -349,7 +349,7 @@ export class AssistantService implements OnModuleInit {
           tools: ASSISTANT_TOOLS,
           messages,
           thinking: { type: "adaptive" },
-          output_config: { effort: (process.env.ASSISTANT_EFFORT as any) || "medium" },
+          output_config: { effort: (process.env.ASSISTANT_EFFORT as any) || "high" },
           cache_control: { type: "ephemeral" },
           ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
         } as any).finalMessage();

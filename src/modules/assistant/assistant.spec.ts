@@ -93,3 +93,20 @@ describe("toDisplay attachments", () => {
     assert.equal(items[0].attachments[0].name, "عقد.pdf");
   });
 });
+
+import { expandBrandTags } from "./assistant.brand";
+describe("brand tags", () => {
+  it("swaps <dara-logo> for the real SVG with the wordmark colour", () => {
+    const out = expandBrandTags('<div><dara-logo variant="en" height="80" color="#ffffff"></dara-logo></div>');
+    assert.match(out, /<svg[^>]+viewBox="0 0 611.31 156.26"/);
+    assert.match(out, /fill="#ffffff"/); assert.match(out, /fill="#20bdef"/); assert.doesNotMatch(out, /dara-logo/);
+  });
+  it("refuses a hostile colour or style", () => {
+    const out = expandBrandTags('<dara-logo color="red;background:url(x)" style="background:url(http://e)"/>');
+    assert.doesNotMatch(out, /url\(/); assert.match(out, /fill="#010f35"/);
+  });
+  it("makes a pattern fill", () => {
+    const out = expandBrandTags('<dara-pattern opacity="0.2" size="100"></dara-pattern>');
+    assert.match(out, /<pattern id="dp\d+"/); assert.match(out, /fill-opacity="0.2"/);
+  });
+});
