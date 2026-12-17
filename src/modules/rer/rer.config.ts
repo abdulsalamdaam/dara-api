@@ -10,7 +10,7 @@ import { RER_REGION_CODES } from "./rer.map";
  *   RER_TX_PATH          which transactions service to pull: "transactions" (all information,
  *                        default — needs the Premium package) or "transactions/spatial" (Geo-Basic)
  *   RER_SYNC_REGIONS     comma list of region codes to keep in sync (default: all 13)
- *   RER_BACKFILL_MONTHS  how far back the first sync of a region goes (default 12)
+ *   RER_BACKFILL_MONTHS  how far back the first sync of a region goes (default 36)
  *   RER_SYNC_DISABLED=1  stop the background sync (the map keeps showing what is stored)
  */
 export interface RerConfig {
@@ -36,7 +36,7 @@ export function readRerConfig(env: NodeJS.ProcessEnv = process.env): RerConfig {
     baseUrl: String(env.RER_BASE_URL ?? "https://tgw.rer.sa").trim().replace(/\/+$/, ""),
     txPath: ["transactions", "transactions/spatial"].includes(txPath) ? txPath : "transactions",
     regions: regions.length ? regions : [...RER_REGION_CODES],
-    backfillMonths: Number.isFinite(months) && months >= 1 && months <= 60 ? Math.floor(months) : 12,
+    backfillMonths: Number.isFinite(months) && months >= 1 && months <= 60 ? Math.floor(months) : 36,
     syncDisabled: env.RER_SYNC_DISABLED === "1" || env.RER_SYNC_DISABLED === "true",
   };
 }

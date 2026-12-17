@@ -9,6 +9,8 @@ const BOOT_DELAY_MS = 45_000;
 /** The recent window is pulled again this often (RER files some transfers days late). */
 const RECENT_EVERY_MS = 12 * 3600_000;
 const RECENT_DAYS = 10;
+/** Months one backfill step pulls (a Riyadh month is a handful of pages on the test gateway, a few hundred on production). */
+const BACKFILL_STEP_MONTHS = 2;
 /** A region marked running longer than this is treated as crashed and may be claimed again. */
 const STALE_RUN = "45 minutes";
 const ERROR_BACKOFF_MS = 15 * 60_000;
@@ -31,8 +33,8 @@ export const riyadhToday = (now = new Date()) => ymd(new Date(now.getTime() + 3 
 /**
  * What one tick should pull for a region, or null when it is up to date:
  *  1. the last RECENT_DAYS again every 12h (late filings, today's new ones);
- *  2. otherwise one more month of backfill, walking back from the oldest day
- *     already pulled until the start of the backfill window.
+ *  2. otherwise BACKFILL_STEP_MONTHS more of backfill, walking back from the
+ *     oldest day already pulled until the start of the backfill window.
  * Pure, so the schedule is tested without a database or RER.
  */
 export function nextWindow(
@@ -51,7 +53,7 @@ export function nextWindow(
   }
   const target = addMonths(today.slice(0, 8) + "01", -backfillMonths);
   if (s.syncedFrom! > target) {
-    const monthBack = addMonths(s.syncedFrom!, -1);
+    const monthBack = addMonths(s.syncedFrom!, -BACKFILL_STEP_MONTHS);
     return { from: monthBack < target ? target : monthBack, to: addDays(s.syncedFrom!, -1), kind: "backfill" };
   }
   return null;

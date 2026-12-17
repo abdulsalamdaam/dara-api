@@ -14,13 +14,11 @@ describe("RER sync schedule", () => {
       { from: "2026-12-07", to: today, kind: "recent" });
   });
 
-  it("then walks back one month at a time to the backfill start", () => {
+  it("then walks back two months at a time to the backfill start", () => {
     assert.deepEqual(nextWindow({ ...fresh, syncedFrom: "2026-12-07", syncedTo: today }, today, 12, now),
-      { from: "2026-11-07", to: "2026-12-06", kind: "backfill" });
+      { from: "2026-10-07", to: "2026-12-06", kind: "backfill" });
     assert.deepEqual(nextWindow({ ...fresh, syncedFrom: "2026-01-15", syncedTo: today }, today, 12, now),
-      { from: "2025-12-15", to: "2026-01-14", kind: "backfill" });
-    assert.deepEqual(nextWindow({ ...fresh, syncedFrom: "2025-12-15", syncedTo: today }, today, 12, now),
-      { from: "2025-12-01", to: "2025-12-14", kind: "backfill" });
+      { from: "2025-12-01", to: "2026-01-14", kind: "backfill" });
     assert.equal(nextWindow({ ...fresh, syncedFrom: "2025-12-01", syncedTo: today }, today, 12, now), null);
   });
 
@@ -67,7 +65,7 @@ describe("RER map filters and config", () => {
     const c = readRerConfig({ RER_SYNC_REGIONS: "1, 005,999", RER_BACKFILL_MONTHS: "500" } as any);
     assert.equal(c.baseUrl, "https://tgw.rer.sa");
     assert.deepEqual(c.regions, ["001", "005"]);
-    assert.equal(c.backfillMonths, 12);
+    assert.equal(c.backfillMonths, 36);
     assert.equal(c.txPath, "transactions");
   });
 });

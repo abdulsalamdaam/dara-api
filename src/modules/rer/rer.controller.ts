@@ -102,6 +102,38 @@ export class RerMarketController {
     };
   }
 
+  /**
+   * The district layer: one bubble per district for the same filters — count, median price per m²,
+   * placed at the district's centre (the median of every located parcel RER ever gave for it, any
+   * date), so a district still shows when this period's transfers came without coordinates.
+   * Ignores a district pick, so the chosen one is highlighted among its neighbours.
+   */
+  @Get("districts")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async districts(@CurrentUser() user: AuthUser, @Query() q: any) {
+    await this.assertAllowed(user);
+    const f = parseMarketFilter(q, riyadhToday());
+    const rows = rowsOf(await this.db.execute(sql`
+      with c as (
+        select district_code,
+               percentile_cont(0.5) within group (order by lat)::float8 as lat,
+               percentile_cont(0.5) within group (order by lng)::float8 as lng
+        from rer_transactions where region_code = ${f.region} and lat is not null and district_code is not null
+        group by district_code)
+      select t.district_code as code, max(t.district_ar) as "nameAr", max(t.district_en) as "nameEn",
+             count(*)::int as count, coalesce(sum(t.amount), 0)::float8 as value,
+             percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
+             max(c.lat) as lat, max(c.lng) as lng
+      from rer_transactions t join c on c.district_code = t.district_code
+      where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
+      group by t.district_code`));
+    const [unplaced] = rowsOf(await this.db.execute(sql`
+      select count(*)::int as n from rer_transactions t
+      where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
+        and not exists (select 1 from rer_transactions x where x.region_code = t.region_code and x.district_code = t.district_code and x.lat is not null)`));
+    return { districts: rows, unplaced: unplaced?.n ?? 0 };
+  }
+
   /** Market numbers for the same filters: totals, price per m², monthly trend, top districts. */
   @Get("summary")
   @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
