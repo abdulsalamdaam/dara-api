@@ -145,6 +145,7 @@ export class RerMarketController {
       select count(*)::int as count,
              coalesce(sum(t.amount), 0)::float8 as value,
              avg(nullif(t.amount, 0))::float8 as "avgPrice",
+             percentile_cont(0.5) within group (order by nullif(t.amount, 0))::float8 as "medianPrice",
              percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
              avg(${PSM})::float8 as "avgPsm",
              avg(nullif(t.area, 0))::float8 as "avgArea"
