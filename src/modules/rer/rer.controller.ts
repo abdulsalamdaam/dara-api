@@ -49,6 +49,8 @@ export class RerMarketController {
     const sync = rowsOf(await this.db.execute(sql`select max(recent_at) as at from rer_sync_state`))[0];
     return {
       configured: this.client.configured(),
+      // RER's test gateway serves sample transfers, not the live registry — the map says so.
+      environment: /(^|\/\/)tgw\./.test(this.client.config().baseUrl) ? "test" : "production",
       lastSyncAt: sync?.at ?? null,
       regions: RER_REGIONS.map((r) => ({
         ...r,
