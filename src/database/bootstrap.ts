@@ -914,6 +914,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.warn(`ensure rer transactions failed: ${err?.message || err}`);
     }
+    // 0107: the admin assistant's sessions, messages and files. Only the /admin assistant reads them; a failure disables it.
+    try {
+      const as = findSqlFile(join("drizzle", "0107_admin_assistant.sql"));
+      if (as) await client.query(readFileSync(as, "utf8"));
+      else log.warn("0107_admin_assistant.sql not found — the admin assistant has no tables");
+    } catch (err: any) {
+      log.warn(`ensure admin assistant failed: ${err?.message || err}`);
+    }
     // finance-v2: 0101 journal bills (a supplier's opening balance from a journal line). The bills list joins it, so a failure is an error.
     try { // finance-v2:
       const fv2Jb = findSqlFile(join("drizzle", "0101_finance_v2_journal_bills.sql")); // finance-v2:

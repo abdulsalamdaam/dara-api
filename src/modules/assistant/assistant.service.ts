@@ -1,0 +1,362 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
+import Anthropic from "@anthropic-ai/sdk";
+import type pg from "pg";
+import { createAuxPool, getPool } from "@dara/database";
+import { syncAssistantRole } from "./assistant.db-role";
+import { STABLE_SYSTEM, dynamicSystem } from "./assistant.prompt";
+import { ASSISTANT_TOOLS, runTool, toolLabel, toolResultText } from "./assistant.tools";
+import { githubConfigured } from "./assistant.code";
+
+/**
+ * The admin assistant: chats with Claude that can read Dara (database, logs, code) and make files,
+ * and can change nothing.
+ *
+ * A message is answered in the background: the POST stores it and returns at once, the agent loop
+ * (Claude → tools → Claude …) appends every step to `assistant_messages`, and the console polls
+ * the session. Each reply's cost is stored with it; when this month's total reaches the cap
+ * (ASSISTANT_MONTHLY_CAP_USD, default $50) no further call is made until the month turns.
+ */
+
+export const DEFAULT_MODEL = "claude-sonnet-5-5";
+const MAX_STEPS = 14;
+const MAX_TOKENS = 32_000;
+/** A chat whose last request was this big should be continued in a new chat. */
+const CONTEXT_LIMIT = 350_000;
+const STALE_RUN_MS = 15 * 60_000;
+
+/** USD per million tokens: input, output, cache read, cache write (5-minute). */
+const PRICES: Record<string, [number, number, number, number]> = {
+  "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+  "claude-sonnet-5": [2, 10, 0.2, 2.5],
+  "claude-sonnet-4-6": [3, 15, 0.3, 3.75],
+  "claude-opus-5-5": [4, 20, 0.2, 5],
+  "claude-opus-5": [5, 25, 0.5, 6.25],
+  "claude-opus-4-8": [5, 25, 0.5, 6.25],
+  "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
+  "claude-fable-5-2": [8, 40, 0.2, 10],
+};
+const priceOf = (model: string) => PRICES[model] ?? PRICES[Object.keys(PRICES).find((k) => model.startsWith(k)) ?? ""] ?? [10, 50, 1, 12.5];
+
+export function costUsd(models: string[], u: { input_tokens?: number | null; output_tokens?: number | null; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null }) {
+  // A refusal fallback can bill part of a turn on another model; price the whole turn at the dearer one.
+  const p = models.map(priceOf).reduce((a, b) => (b[1] > a[1] ? b : a));
+  return ((u.input_tokens ?? 0) * p[0] + (u.output_tokens ?? 0) * p[1] + (u.cache_read_input_tokens ?? 0) * p[2] + (u.cache_creation_input_tokens ?? 0) * p[3]) / 1_000_000;
+}
+
+const envLabel = () => {
+  const url = process.env.DATABASE_URL ?? "";
+  if (url.includes("d449y09yue9iiqkxfjmb9ymf")) return "STAGING (a copy of production data)";
+  if (url.includes("qsihs45oexmpmiy7m237kict")) return "PRODUCTION";
+  return process.env.ASSISTANT_ENV_LABEL || "Dara's database";
+};
+
+export interface StaffUser { id: number; role: string; email: string }
+
+@Injectable()
+export class AssistantService implements OnModuleInit {
+  private readonly log = new Logger("AdminAssistant");
+  private roPool: pg.Pool | null = null;
+  private roleReady = false;
+  private client: Anthropic | null = null;
+  private readonly running = new Set<number>();
+
+  get model() { return process.env.ASSISTANT_MODEL || DEFAULT_MODEL; }
+  get capUsd() { const n = Number(process.env.ASSISTANT_MONTHLY_CAP_USD); return Number.isFinite(n) && n > 0 ? n : 50; }
+  private get apiKey() { return process.env.ASSISTANT_ANTHROPIC_API_KEY || process.env.ANTHROPIC_API_KEY || ""; }
+  private get pool() { return getPool(); }
+
+  async onModuleInit() {
+    // A run that was in flight when the previous container stopped will never finish.
+    await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where status = 'running'`).catch(() => undefined);
+    const client = await this.pool.connect().catch(() => null);
+    if (!client) return;
+    try {
+      const r = await syncAssistantRole(client);
+      this.roleReady = true;
+      this.log.log(`read-only role ready: ${r.full} tables, ${r.partial} with hidden columns, ${r.blocked} blocked`);
+    } catch (err: any) {
+      this.log.error(`read-only role setup failed — database questions are disabled: ${err?.message || err}`);
+    } finally {
+      client.release();
+    }
+  }
+
+  private ro() { return (this.roPool ??= createAuxPool(2, "assistant read-only pool")); }
+  private anthropic() {
+    if (!this.apiKey) throw new BadRequestException({ error: "المساعد غير مفعّل بعد — لا يوجد مفتاح Claude API على الخادم.", code: "ASSISTANT_NOT_CONFIGURED" });
+    return (this.client ??= new Anthropic({ apiKey: this.apiKey, maxRetries: 2, timeout: 300_000 }));
+  }
+
+  /* ----------------------------------------------------------------- reads */
+
+  async monthSpend(): Promise<number> {
+    const { rows } = await this.pool.query<{ s: string }>(`
+      select coalesce(sum(cost_usd), 0)::text as s from assistant_messages
+      where created_at >= (date_trunc('month', now() at time zone 'Asia/Riyadh') at time zone 'Asia/Riyadh')`);
+    return Number(rows[0]?.s ?? 0);
+  }
+
+  async config(user: StaffUser) {
+    const spend = await this.monthSpend();
+    return {
+      configured: !!this.apiKey,
+      databaseReady: this.roleReady,
+      githubConfigured: githubConfigured(),
+      model: this.model,
+      capUsd: this.capUsd,
+      monthSpendUsd: round(spend),
+      capReached: spend >= this.capUsd,
+      canViewAll: user.role === "super_admin",
+    };
+  }
+
+  async usage(user: StaffUser) {
+    const spend = await this.monthSpend();
+    const base = { capUsd: this.capUsd, monthSpendUsd: round(spend), remainingUsd: round(Math.max(0, this.capUsd - spend)) };
+    if (user.role !== "super_admin") {
+      const { rows } = await this.pool.query<{ s: string }>(`
+        select coalesce(sum(m.cost_usd), 0)::text as s from assistant_messages m join assistant_sessions s on s.id = m.session_id
+        where s.user_id = $1 and m.created_at >= (date_trunc('month', now() at time zone 'Asia/Riyadh') at time zone 'Asia/Riyadh')`, [user.id]);
+      return { ...base, mineUsd: round(Number(rows[0]?.s ?? 0)) };
+    }
+    const byUser = await this.pool.query(`
+      select s.user_id as "userId", u.name, u.email, count(distinct s.id)::int as sessions,
+             count(*) filter (where m.role = 'assistant')::int as replies,
+             round(coalesce(sum(m.cost_usd), 0), 4)::float8 as "costUsd"
+      from assistant_messages m join assistant_sessions s on s.id = m.session_id left join users u on u.id = s.user_id
+      where m.created_at >= (date_trunc('month', now() at time zone 'Asia/Riyadh') at time zone 'Asia/Riyadh')
+      group by s.user_id, u.name, u.email order by "costUsd" desc`);
+    const byDay = await this.pool.query(`
+      select to_char(m.created_at at time zone 'Asia/Riyadh', 'YYYY-MM-DD') as day, round(sum(m.cost_usd), 4)::float8 as "costUsd"
+      from assistant_messages m where m.created_at >= now() - interval '31 days' group by 1 order by 1`);
+    const tokens = await this.pool.query(`
+      select coalesce(sum(input_tokens), 0)::bigint::text as input, coalesce(sum(output_tokens), 0)::bigint::text as output,
+             coalesce(sum(cache_read_tokens), 0)::bigint::text as "cacheRead", coalesce(sum(cache_write_tokens), 0)::bigint::text as "cacheWrite"
+      from assistant_messages where created_at >= (date_trunc('month', now() at time zone 'Asia/Riyadh') at time zone 'Asia/Riyadh')`);
+    const t = tokens.rows[0] ?? {};
+    return {
+      ...base,
+      byUser: byUser.rows,
+      byDay: byDay.rows,
+      tokens: { input: Number(t.input ?? 0), output: Number(t.output ?? 0), cacheRead: Number(t.cacheRead ?? 0), cacheWrite: Number(t.cacheWrite ?? 0) },
+    };
+  }
+
+  async listSessions(user: StaffUser, scope: "mine" | "all") {
+    const all = scope === "all" && user.role === "super_admin";
+    const { rows } = await this.pool.query(`
+      select s.id, s.user_id as "userId", u.name as "userName", u.email as "userEmail", s.title, s.status,
+             s.created_at as "createdAt", s.updated_at as "updatedAt",
+             round(coalesce((select sum(cost_usd) from assistant_messages m where m.session_id = s.id), 0), 4)::float8 as "costUsd"
+      from assistant_sessions s left join users u on u.id = s.user_id
+      where ($1::boolean or s.user_id = $2)
+      order by s.updated_at desc limit 300`, [all, user.id]);
+    return rows;
+  }
+
+  private async sessionFor(user: StaffUser, id: number, write = false) {
+    const { rows } = await this.pool.query(
+      `select s.*, u.name as user_name, u.email as user_email from assistant_sessions s left join users u on u.id = s.user_id where s.id = $1`, [id]);
+    const s = rows[0];
+    if (!s) throw new NotFoundException();
+    const own = s.user_id === user.id;
+    // Nobody but a super_admin sees someone else's chat — and nobody posts into another's chat.
+    if (!own && (write || user.role !== "super_admin")) throw new NotFoundException();
+    return s;
+  }
+
+  async getSession(user: StaffUser, id: number) {
+    const s = await this.sessionFor(user, id);
+    if (s.status === "running" && !this.running.has(s.id) && Date.now() - new Date(s.updated_at).getTime() > STALE_RUN_MS) {
+      await this.pool.query(`update assistant_sessions set status = 'error', last_error = 'interrupted' where id = $1 and status = 'running'`, [s.id]);
+      s.status = "error"; s.last_error = "interrupted";
+    }
+    const msgs = await this.pool.query(`select seq, role, content, cost_usd::float8 as cost, stop_reason, created_at from assistant_messages where session_id = $1 order by seq`, [id]);
+    const files = await this.pool.query(`select id, kind, title, created_at as "createdAt" from assistant_files where session_id = $1 order by id`, [id]);
+    return {
+      id: s.id, userId: s.user_id, userName: s.user_name, userEmail: s.user_email, title: s.title,
+      status: s.status, lastError: s.last_error, createdAt: s.created_at, updatedAt: s.updated_at,
+      readOnly: s.user_id !== user.id,
+      costUsd: round(msgs.rows.reduce((a: number, m: any) => a + Number(m.cost || 0), 0)),
+      items: toDisplay(msgs.rows),
+      files: files.rows,
+    };
+  }
+
+  async getFile(user: StaffUser, fileId: number) {
+    const { rows } = await this.pool.query(`select id, session_id, kind, title, body, created_at from assistant_files where id = $1`, [fileId]);
+    const f = rows[0];
+    if (!f) throw new NotFoundException();
+    await this.sessionFor(user, f.session_id); // same visibility as the chat it belongs to
+    return { id: f.id, sessionId: f.session_id, kind: f.kind, title: f.title, createdAt: f.created_at, ...f.body };
+  }
+
+  /* ---------------------------------------------------------------- writes */
+
+  async createSession(user: StaffUser, text?: string) {
+    const { rows } = await this.pool.query<{ id: number }>(
+      `insert into assistant_sessions (user_id, title) values ($1, $2) returning id`, [user.id, titleOf(text)]);
+    const id = rows[0].id;
+    if (text && text.trim()) await this.postMessage(user, id, text);
+    return { id };
+  }
+
+  async postMessage(user: StaffUser, sessionId: number, text: string) {
+    const msg = String(text ?? "").trim();
+    if (!msg) throw new BadRequestException({ error: "اكتب سؤالك أولاً" });
+    if (msg.length > 20_000) throw new BadRequestException({ error: "الرسالة طويلة جداً" });
+    const s = await this.sessionFor(user, sessionId, true);
+    this.anthropic();
+    if ((await this.monthSpend()) >= this.capUsd) {
+      throw new ForbiddenException({ error: `بلغ المساعد حد الإنفاق الشهري ($${this.capUsd}). يعود للعمل أول الشهر القادم، أو تواصل مع عبدالسلام.`, code: "ASSISTANT_CAP_REACHED" });
+    }
+    const last = await this.pool.query(`select input_tokens + cache_read_tokens + cache_write_tokens as ctx from assistant_messages where session_id = $1 and role = 'assistant' order by seq desc limit 1`, [sessionId]);
+    if (Number(last.rows[0]?.ctx ?? 0) > CONTEXT_LIMIT) {
+      throw new BadRequestException({ error: "هذه المحادثة أصبحت طويلة جداً — ابدأ محادثة جديدة.", code: "ASSISTANT_CHAT_TOO_LONG" });
+    }
+    // One run per chat at a time.
+    const claim = await this.pool.query(
+      `update assistant_sessions set status = 'running', last_error = null, updated_at = now(),
+              title = case when title = '' then $2 else title end
+       where id = $1 and status <> 'running' returning id`, [sessionId, titleOf(msg)]);
+    if (!claim.rowCount) throw new BadRequestException({ error: "المساعد ما زال يعمل على رسالتك السابقة", code: "ASSISTANT_BUSY" });
+    await this.repairDangling(sessionId);
+    await this.append(sessionId, "user", [{ type: "text", text: msg }]);
+    const me = await this.pool.query(`select name from users where id = $1`, [user.id]);
+    const name = me.rows[0]?.name || user.email;
+    this.running.add(sessionId);
+    void this.run(sessionId, { id: user.id, role: user.role, name })
+      .catch((err) => this.log.error(`run ${sessionId} crashed: ${err?.message || err}`))
+      .finally(() => this.running.delete(sessionId));
+    return { ok: true, sessionId: s.id };
+  }
+
+  /** A run cut short after Claude asked for tools leaves tool calls with no result; the API refuses that history. */
+  private async repairDangling(sessionId: number) {
+    const { rows } = await this.pool.query<{ role: string; content: any }>(
+      `select role, content from assistant_messages where session_id = $1 order by seq desc limit 1`, [sessionId]);
+    const last = rows[0];
+    if (!last || last.role !== "assistant" || !Array.isArray(last.content)) return;
+    const calls = last.content.filter((b: any) => b?.type === "tool_use");
+    if (!calls.length) return;
+    await this.append(sessionId, "user", calls.map((c: any) => ({ type: "tool_result", tool_use_id: c.id, content: "not run (the previous reply was interrupted)", is_error: true })));
+  }
+
+  private async append(sessionId: number, role: "user" | "assistant", content: unknown, meta?: {
+    model?: string; stop?: string | null; usage?: any; cost?: number;
+  }) {
+    const u = meta?.usage ?? {};
+    await this.pool.query(`
+      insert into assistant_messages (session_id, seq, role, content, model, stop_reason, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd)
+      values ($1, coalesce((select max(seq) from assistant_messages where session_id = $1), 0) + 1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [sessionId, role, JSON.stringify(content), meta?.model ?? null, meta?.stop ?? null,
+        u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0, meta?.cost ?? 0]);
+    await this.pool.query(`update assistant_sessions set updated_at = now() where id = $1`, [sessionId]);
+  }
+
+  /** The agent loop. Append-only: every request is the stored history plus what this step adds. */
+  private async run(sessionId: number, who: { id: number; role: string; name: string }) {
+    const client = this.anthropic();
+    const model = this.model;
+    const fallback = /^claude-(opus-5|fable-5|sonnet-5-5)/.test(model);
+    const system: Anthropic.Beta.BetaTextBlockParam[] = [
+      { type: "text", text: STABLE_SYSTEM, cache_control: { type: "ephemeral" } },
+      { type: "text", text: dynamicSystem({ name: who.name, role: who.role, env: envLabel(), now: new Date() }) },
+    ];
+    let finalError: string | null = null;
+    try {
+      for (let step = 0; step < MAX_STEPS; step++) {
+        if ((await this.monthSpend()) >= this.capUsd) { finalError = "cap"; break; }
+        const hist = await this.pool.query<{ role: "user" | "assistant"; content: any }>(
+          `select role, content from assistant_messages where session_id = $1 order by seq`, [sessionId]);
+        const messages = hist.rows.map((r) => ({ role: r.role, content: r.content })) as Anthropic.Beta.BetaMessageParam[];
+
+        const res = await client.beta.messages.stream({
+          model,
+          max_tokens: MAX_TOKENS,
+          system,
+          tools: ASSISTANT_TOOLS,
+          messages,
+          thinking: { type: "adaptive" },
+          output_config: { effort: (process.env.ASSISTANT_EFFORT as any) || "medium" },
+          cache_control: { type: "ephemeral" },
+          ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+        } as any).finalMessage();
+
+        const cost = costUsd([model, res.model], res.usage as any);
+        await this.append(sessionId, "assistant", res.content, { model: res.model, stop: res.stop_reason, usage: res.usage, cost });
+
+        if (res.stop_reason !== "tool_use") {
+          if (res.stop_reason === "refusal") finalError = "refusal";
+          break;
+        }
+        const calls = res.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === "tool_use");
+        const ctx = { appPool: this.pool, roPool: this.ro(), sessionId, userId: who.id, roleReady: this.roleReady };
+        const outcomes = await Promise.all(calls.map((c) => runTool(c.name, c.input, ctx)));
+        // All results in ONE user message, in the order of the calls.
+        await this.append(sessionId, "user", calls.map((c, i) => ({
+          type: "tool_result", tool_use_id: c.id, content: toolResultText(outcomes[i].result),
+          ...(outcomes[i].isError ? { is_error: true } : {}),
+        })));
+        if (step === MAX_STEPS - 1) finalError = "steps";
+      }
+    } catch (err: any) {
+      finalError = describe(err);
+      this.log.warn(`session ${sessionId}: ${finalError}`);
+    }
+    await this.pool.query(`update assistant_sessions set status = $2, last_error = $3, updated_at = now() where id = $1`,
+      [sessionId, finalError && !["refusal"].includes(finalError) ? "error" : "idle", finalError]);
+  }
+}
+
+const round = (n: number) => Math.round(n * 10000) / 10000;
+const titleOf = (t?: string) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+
+function describe(err: unknown): string {
+  if (err instanceof Anthropic.AuthenticationError) return "auth";
+  if (err instanceof Anthropic.RateLimitError) return "rate_limit";
+  if (err instanceof Anthropic.BadRequestError) {
+    const m = String(err.message || "");
+    if (/credit balance|spend limit|billing/i.test(m)) return "billing";
+    return `bad_request: ${m.slice(0, 300)}`;
+  }
+  if (err instanceof Anthropic.APIConnectionError) return "connection";
+  if (err instanceof Anthropic.APIError) return `api_${err.status ?? "error"}: ${String(err.message).slice(0, 200)}`;
+  return `error: ${String((err as Error)?.message ?? err).slice(0, 200)}`;
+}
+
+/**
+ * The chat as the console shows it: the person's words, Claude's text, and one line per tool call
+ * (its purpose, never the SQL or HTML), with the file a tool made. Thinking blocks are not shown.
+ */
+export function toDisplay(rows: Array<{ seq: number; role: string; content: any; cost: number; stop_reason: string | null; created_at: string }>) {
+  const results = new Map<string, { isError: boolean; fileId?: number }>();
+  for (const r of rows) {
+    if (r.role !== "user" || !Array.isArray(r.content)) continue;
+    for (const b of r.content) {
+      if (b?.type !== "tool_result") continue;
+      let fileId: number | undefined;
+      try { const j = JSON.parse(String(b.content)); if (j?.saved && j?.file_id) fileId = Number(j.file_id); } catch { /* text */ }
+      results.set(b.tool_use_id, { isError: !!b.is_error, fileId });
+    }
+  }
+  const items: any[] = [];
+  for (const r of rows) {
+    const blocks = Array.isArray(r.content) ? r.content : [];
+    if (r.role === "user") {
+      const text = blocks.filter((b: any) => b?.type === "text").map((b: any) => b.text).join("\n").trim();
+      if (text) items.push({ type: "user", seq: r.seq, text, at: r.created_at });
+      continue;
+    }
+    for (const b of blocks) {
+      if (b?.type === "text" && String(b.text).trim()) items.push({ type: "assistant", seq: r.seq, text: b.text, at: r.created_at });
+      else if (b?.type === "tool_use") {
+        const res = results.get(b.id);
+        items.push({ type: "tool", seq: r.seq, ...toolLabel(b.name, b.input), done: !!res, error: res?.isError ?? false, fileId: res?.fileId ?? null, at: r.created_at });
+      }
+    }
+    if (r.stop_reason === "refusal") items.push({ type: "notice", seq: r.seq, code: "refusal", at: r.created_at });
+    if (r.stop_reason === "max_tokens") items.push({ type: "notice", seq: r.seq, code: "max_tokens", at: r.created_at });
+  }
+  return items;
+}

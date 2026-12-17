@@ -59,6 +59,7 @@ import { PlanTransitionModule } from "./modules/plan-transition/plan-transition.
 import { LimitsModule } from "./modules/limits/limits.module";
 import { DueEmailModule } from "./modules/due-email/due-email.module";
 import { RerModule } from "./modules/rer/rer.module";
+import { AssistantModule } from "./modules/assistant/assistant.module";
 
 @Module({
   imports: [
@@ -161,6 +162,7 @@ import { RerModule } from "./modules/rer/rer.module";
     LimitsModule,
     DueEmailModule,
     RerModule,
+    AssistantModule,
   ],
   providers: [
     // OtpThrottlerGuard extends ThrottlerGuard with two improvements: (1) it
