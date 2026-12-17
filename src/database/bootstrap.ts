@@ -906,6 +906,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.warn(`rename landlord account names failed: ${err?.message || err}`);
     }
+    // 0106: rer_transactions + rer_sync_state (RER market map). Only the map reads them; a failure leaves the map empty.
+    try {
+      const rer = findSqlFile(join("drizzle", "0106_rer_transactions.sql"));
+      if (rer) await client.query(readFileSync(rer, "utf8"));
+      else log.warn("0106_rer_transactions.sql not found — the RER market map has no tables");
+    } catch (err: any) {
+      log.warn(`ensure rer transactions failed: ${err?.message || err}`);
+    }
     // finance-v2: 0101 journal bills (a supplier's opening balance from a journal line). The bills list joins it, so a failure is an error.
     try { // finance-v2:
       const fv2Jb = findSqlFile(join("drizzle", "0101_finance_v2_journal_bills.sql")); // finance-v2:

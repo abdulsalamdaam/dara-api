@@ -1,0 +1,220 @@
+import { Body, Controller, ForbiddenException, Get, Inject, NotFoundException, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import { sql } from "drizzle-orm";
+import { DRIZZLE, type Drizzle } from "../../database/database.module";
+import { JwtAuthGuard, type AuthUser } from "../../common/guards/jwt-auth.guard";
+import { SuperAdminGuard } from "../../common/guards/roles.guard";
+import { CurrentUser } from "../../common/decorators/current-user.decorator";
+import { PermissionsGuard, RequirePermissions } from "../../common/permissions.decorator";
+import { PERMISSIONS } from "../../common/permissions";
+import { scopeId } from "../../common/scope";
+import { accountPlan } from "../../common/account-plan";
+import { resolvePackage } from "../../common/packages";
+import { RER_REGIONS, RER_REGION_CODES } from "./rer.map";
+import { marketWhere, parseMarketFilter, PSM } from "./rer.market";
+import { RerClientService } from "./rer.client.service";
+import { RerSyncService, riyadhToday } from "./rer.sync.service";
+
+const rowsOf = (r: any): any[] => r?.rows ?? r ?? [];
+const MAX_POINTS = 4000;
+
+/**
+ * «السجل العقاري ← الخريطة والصفقات»: ownership transfers from RER on a map,
+ * with market stats. Reads only rer_transactions (filled by RerSyncService) —
+ * no request here ever calls RER, so the map costs nothing per view.
+ * Any landlord-side account may see it; the tenant package may not.
+ */
+@ApiTags("rer")
+@ApiBearerAuth("user-jwt")
+@Controller("rer/market")
+@UseGuards(JwtAuthGuard, PermissionsGuard)
+export class RerMarketController {
+  constructor(@Inject(DRIZZLE) private readonly db: Drizzle, private readonly client: RerClientService) {}
+
+  private async assertAllowed(user: AuthUser) {
+    if (resolvePackage(await accountPlan(this.db, scopeId(user))).key === "tenant") {
+      throw new ForbiddenException("الخريطة العقارية غير متاحة في باقة المستأجر.");
+    }
+  }
+
+  /** Regions with how many transfers each holds, and how fresh the data is. */
+  @Get("meta")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async meta(@CurrentUser() user: AuthUser) {
+    await this.assertAllowed(user);
+    const counts = rowsOf(await this.db.execute(sql`
+      select region_code as code, count(*)::int as n, min(tx_date)::text as "from", max(tx_date)::text as "to"
+      from rer_transactions group by region_code`));
+    const by = new Map(counts.map((c: any) => [c.code, c]));
+    const sync = rowsOf(await this.db.execute(sql`select max(recent_at) as at from rer_sync_state`))[0];
+    return {
+      configured: this.client.configured(),
+      lastSyncAt: sync?.at ?? null,
+      regions: RER_REGIONS.map((r) => ({
+        ...r,
+        count: (by.get(r.code) as any)?.n ?? 0,
+        from: (by.get(r.code) as any)?.from ?? null,
+        to: (by.get(r.code) as any)?.to ?? null,
+      })),
+    };
+  }
+
+  /** Cities and districts of a region that have transfers, for the filter lists. */
+  @Get("places")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async places(@CurrentUser() user: AuthUser, @Query("region") region: string) {
+    await this.assertAllowed(user);
+    const code = String(region ?? "001").padStart(3, "0");
+    if (!RER_REGION_CODES.includes(code)) return { cities: [], districts: [] };
+    const cities = rowsOf(await this.db.execute(sql`
+      select city_code as code, max(city_ar) as "nameAr", max(city_en) as "nameEn", count(*)::int as count,
+             avg(lat) as lat, avg(lng) as lng
+      from rer_transactions where region_code = ${code} and city_code is not null
+      group by city_code order by count(*) desc`));
+    const districts = rowsOf(await this.db.execute(sql`
+      select district_code as code, max(city_code) as "cityCode", max(district_ar) as "nameAr", max(district_en) as "nameEn",
+             count(*)::int as count, avg(lat) as lat, avg(lng) as lng
+      from rer_transactions where region_code = ${code} and district_code is not null
+      group by district_code order by max(district_ar)`));
+    return { cities, districts };
+  }
+
+  /** Map pins: [id, lat, lng, amount, area, transferType, date] — compact, newest first, capped. */
+  @Get("points")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async points(@CurrentUser() user: AuthUser, @Query() q: any) {
+    await this.assertAllowed(user);
+    const f = parseMarketFilter(q, riyadhToday());
+    const where = marketWhere(f);
+    const [tot] = rowsOf(await this.db.execute(sql`
+      select count(*)::int as total, count(t.lat)::int as mapped from rer_transactions t where ${where}`));
+    const pts = rowsOf(await this.db.execute(sql`
+      select t.id::text as id, t.lat, t.lng, t.amount::float8 as amount, t.area::float8 as area, t.transfer_type as tt, t.tx_date::text as d
+      from rer_transactions t where ${where} and t.lat is not null
+      order by t.tx_date desc, t.id desc limit ${MAX_POINTS}`));
+    return {
+      total: tot?.total ?? 0,
+      mapped: tot?.mapped ?? 0,
+      truncated: (tot?.mapped ?? 0) > pts.length,
+      points: pts.map((p: any) => [p.id, p.lat, p.lng, p.amount, p.area, p.tt, p.d]),
+    };
+  }
+
+  /** Market numbers for the same filters: totals, price per m², monthly trend, top districts. */
+  @Get("summary")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async summary(@CurrentUser() user: AuthUser, @Query() q: any) {
+    await this.assertAllowed(user);
+    const f = parseMarketFilter(q, riyadhToday());
+    const where = marketWhere(f);
+    const [k] = rowsOf(await this.db.execute(sql`
+      select count(*)::int as count,
+             coalesce(sum(t.amount), 0)::float8 as value,
+             avg(nullif(t.amount, 0))::float8 as "avgPrice",
+             percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
+             avg(${PSM})::float8 as "avgPsm",
+             avg(nullif(t.area, 0))::float8 as "avgArea"
+      from rer_transactions t where ${where}`));
+    const byMonth = rowsOf(await this.db.execute(sql`
+      select to_char(date_trunc('month', t.tx_date), 'YYYY-MM') as month, count(*)::int as count,
+             coalesce(sum(t.amount), 0)::float8 as value,
+             percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm"
+      from rer_transactions t where ${where}
+      group by 1 order by 1`));
+    // Districts ranked inside the chosen city (or region), ignoring a district pick so the list still compares.
+    const districts = rowsOf(await this.db.execute(sql`
+      select t.district_code as code, max(t.district_ar) as "nameAr", max(t.district_en) as "nameEn", count(*)::int as count,
+             percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
+             avg(nullif(t.amount, 0))::float8 as "avgPrice"
+      from rer_transactions t where ${marketWhere(f, { ignoreDistrict: true })} and t.district_code is not null
+      group by t.district_code order by count(*) desc limit 12`));
+    const usage = rowsOf(await this.db.execute(sql`
+      select t.re_usage as code, max(t.re_usage_ar) as "nameAr", max(t.re_usage_en) as "nameEn", count(*)::int as count
+      from rer_transactions t where ${where} and t.re_usage is not null
+      group by t.re_usage order by count(*) desc`));
+    return { filter: f, ...k, byMonth, districts, usage };
+  }
+
+  /** The transfers list (table under the map), newest first. */
+  @Get("transactions")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async list(@CurrentUser() user: AuthUser, @Query() q: any) {
+    await this.assertAllowed(user);
+    const f = parseMarketFilter(q, riyadhToday());
+    const page = Math.max(1, Math.floor(Number(q?.page) || 1));
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(q?.pageSize) || 20)));
+    const where = marketWhere(f);
+    const [tot] = rowsOf(await this.db.execute(sql`select count(*)::int as n from rer_transactions t where ${where}`));
+    const items = rowsOf(await this.db.execute(sql`
+      select t.id::text as id, t.tx_date::text as date, t.amount::float8 as amount, t.area::float8 as area,
+             (${PSM})::float8 as psm, t.transfer_type as "transferType",
+             t.city_ar as "cityAr", t.city_en as "cityEn", t.district_ar as "districtAr", t.district_en as "districtEn",
+             t.re_type_ar as "typeAr", t.re_type_en as "typeEn", t.re_usage_ar as "usageAr", t.re_usage_en as "usageEn",
+             t.plan_number as "planNumber", t.parcel_number as "parcelNumber", t.lat is not null as mapped
+      from rer_transactions t where ${where}
+      order by t.tx_date desc, t.id desc limit ${pageSize} offset ${(page - 1) * pageSize}`));
+    return { items, total: tot?.n ?? 0, page, pageSize };
+  }
+
+  /** One transfer with its parcel outline. */
+  @Get("transactions/:id")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async one(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    await this.assertAllowed(user);
+    if (!/^\d{1,18}$/.test(String(id))) throw new NotFoundException();
+    const [r] = rowsOf(await this.db.execute(sql`
+      select t.id::text as id, t.tx_date::text as date, t.amount::float8 as amount, t.area::float8 as area,
+             (${PSM})::float8 as psm, t.transfer_type as "transferType", t.region_code as "regionCode",
+             t.city_ar as "cityAr", t.city_en as "cityEn", t.district_ar as "districtAr", t.district_en as "districtEn",
+             t.re_type_ar as "typeAr", t.re_type_en as "typeEn", t.re_usage_ar as "usageAr", t.re_usage_en as "usageEn",
+             t.floors, t.transactions_on_re as "transactionsOnRe",
+             t.plan_number as "planNumber", t.parcel_number as "parcelNumber", t.block_number as "blockNumber",
+             t.lat, t.lng, t.polygon
+      from rer_transactions t where t.id = ${id}::bigint`));
+    if (!r) throw new NotFoundException();
+    return r;
+  }
+}
+
+/** Super-admin: sync status per region, and a manual pull. */
+@ApiTags("admin")
+@ApiBearerAuth("user-jwt")
+@Controller("admin/rer")
+@UseGuards(JwtAuthGuard, SuperAdminGuard)
+export class RerAdminController {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: Drizzle,
+    private readonly client: RerClientService,
+    private readonly sync: RerSyncService,
+  ) {}
+
+  @Get("status")
+  async status() {
+    const c = this.client.config();
+    const regions = rowsOf(await this.db.execute(sql`
+      select s.region_code as code, s.synced_from::text as "syncedFrom", s.synced_to::text as "syncedTo",
+             s.recent_at as "recentAt", s.last_run_at as "lastRunAt", s.last_status as "lastStatus", s.last_error as "lastError",
+             s.last_rows as "lastRows", s.last_calls as "lastCalls",
+             (select count(*)::int from rer_transactions t where t.region_code = s.region_code) as stored
+      from rer_sync_state s order by s.region_code`));
+    return {
+      configured: this.client.configured(),
+      baseUrl: c.baseUrl,
+      txPath: c.txPath,
+      syncRegions: c.regions,
+      backfillMonths: c.backfillMonths,
+      syncDisabled: c.syncDisabled,
+      regions,
+    };
+  }
+
+  /** Pull one window now (`{ region, from?, to? }`; without dates: the region's next scheduled window). Runs in the background. */
+  @Post("sync")
+  async run(@Body() body: any) {
+    const region = String(body?.region ?? "").padStart(3, "0");
+    if (!RER_REGION_CODES.includes(region)) return { started: false, error: "unknown region" };
+    const forced = body?.from && body?.to ? { from: String(body.from).slice(0, 10), to: String(body.to).slice(0, 10) } : undefined;
+    void this.sync.syncRegionStep(region, this.client.config().backfillMonths, forced).catch(() => undefined);
+    return { started: true, region, ...(forced ?? {}) };
+  }
+}
