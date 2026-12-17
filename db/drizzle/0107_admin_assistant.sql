@@ -50,3 +50,19 @@ CREATE TABLE IF NOT EXISTS assistant_files (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS assistant_files_session_idx ON assistant_files (session_id);
+
+-- Attachments the staff member sent with a message (images, PDFs, text, Excel converted to CSV).
+-- Stored here, expanded into the request each time the chat is sent to Claude (deterministically,
+-- so the prompt cache still hits). session_id is set when the upload is first sent in a message.
+CREATE TABLE IF NOT EXISTS assistant_uploads (
+  id          serial PRIMARY KEY,
+  user_id     integer NOT NULL,
+  session_id  integer REFERENCES assistant_sessions(id),
+  name        text NOT NULL,
+  media_type  text NOT NULL,                       -- what Claude receives: image/*, application/pdf, text/plain
+  kind        text NOT NULL,                       -- image | pdf | text
+  size_bytes  integer NOT NULL,
+  data        bytea NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS assistant_uploads_session_idx ON assistant_uploads (session_id);

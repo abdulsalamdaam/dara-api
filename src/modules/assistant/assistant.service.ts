@@ -6,6 +6,10 @@ import { syncAssistantRole } from "./assistant.db-role";
 import { STABLE_SYSTEM, dynamicSystem } from "./assistant.prompt";
 import { ASSISTANT_TOOLS, runTool, toolLabel, toolResultText } from "./assistant.tools";
 import { githubConfigured } from "./assistant.code";
+import { MAX_UPLOADS_PER_MESSAGE, prepareUpload } from "./assistant.uploads";
+
+/** Attachments of one chat, raw bytes, all resent every turn — keep them under the API's request size. */
+const MAX_SESSION_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 /**
  * The admin assistant: chats with Claude that can read Dara (database, logs, code) and make files,
@@ -173,12 +177,13 @@ export class AssistantService implements OnModuleInit {
     }
     const msgs = await this.pool.query(`select seq, role, content, cost_usd::float8 as cost, stop_reason, created_at from assistant_messages where session_id = $1 order by seq`, [id]);
     const files = await this.pool.query(`select id, kind, title, created_at as "createdAt" from assistant_files where session_id = $1 order by id`, [id]);
+    const ups = await this.pool.query(`select id, name, kind, size_bytes as size from assistant_uploads where session_id = $1`, [id]);
     return {
       id: s.id, userId: s.user_id, userName: s.user_name, userEmail: s.user_email, title: s.title,
       status: s.status, lastError: s.last_error, createdAt: s.created_at, updatedAt: s.updated_at,
       readOnly: s.user_id !== user.id,
       costUsd: round(msgs.rows.reduce((a: number, m: any) => a + Number(m.cost || 0), 0)),
-      items: toDisplay(msgs.rows),
+      items: toDisplay(msgs.rows, new Map(ups.rows.map((u: any) => [u.id, { id: u.id, name: u.name, kind: u.kind, size: u.size }]))),
       files: files.rows,
     };
   }
@@ -191,19 +196,45 @@ export class AssistantService implements OnModuleInit {
     return { id: f.id, sessionId: f.session_id, kind: f.kind, title: f.title, createdAt: f.created_at, ...f.body };
   }
 
+  /** The bytes of an attachment, for whoever may read its chat (or its owner before it is sent). */
+  async getUpload(user: StaffUser, id: number) {
+    const { rows } = await this.pool.query(`select id, user_id, session_id, name, media_type, data from assistant_uploads where id = $1`, [id]);
+    const u = rows[0];
+    if (!u) throw new NotFoundException();
+    if (u.session_id) await this.sessionFor(user, u.session_id);
+    else if (u.user_id !== user.id) throw new NotFoundException();
+    return { name: u.name as string, mediaType: u.media_type as string, data: u.data as Buffer };
+  }
+
   /* ---------------------------------------------------------------- writes */
 
-  async createSession(user: StaffUser, text?: string) {
+  async upload(user: StaffUser, file: { originalname: string; mimetype: string; buffer: Buffer } | undefined) {
+    if (!file?.buffer?.length) throw new BadRequestException({ error: "الملف مطلوب" });
+    // multer reads the name as latin1; browsers send UTF-8 (Arabic file names).
+    const name = Buffer.from(file.originalname || "file", "latin1").toString("utf8");
+    let p;
+    try { p = await prepareUpload(name, file.mimetype, file.buffer); }
+    catch (e: any) { throw new BadRequestException({ error: String(e?.message || e) }); }
+    const { rows } = await this.pool.query<{ id: number }>(
+      `insert into assistant_uploads (user_id, name, media_type, kind, size_bytes, data) values ($1, $2, $3, $4, $5, $6) returning id`,
+      [user.id, p.name, p.mediaType, p.kind, p.data.length, p.data]);
+    return { id: rows[0].id, name: p.name, kind: p.kind, size: p.data.length };
+  }
+
+  async createSession(user: StaffUser, text?: string, uploadIds?: unknown) {
+    const ids = cleanIds(uploadIds);
     const { rows } = await this.pool.query<{ id: number }>(
       `insert into assistant_sessions (user_id, title) values ($1, $2) returning id`, [user.id, titleOf(text)]);
     const id = rows[0].id;
-    if (text && text.trim()) await this.postMessage(user, id, text);
+    if ((text && text.trim()) || ids.length) await this.postMessage(user, id, text ?? "", ids);
     return { id };
   }
 
-  async postMessage(user: StaffUser, sessionId: number, text: string) {
+  async postMessage(user: StaffUser, sessionId: number, text: string, uploadIds?: unknown) {
     const msg = String(text ?? "").trim();
-    if (!msg) throw new BadRequestException({ error: "اكتب سؤالك أولاً" });
+    const ids = cleanIds(uploadIds);
+    if (!msg && !ids.length) throw new BadRequestException({ error: "اكتب سؤالك أولاً" });
+    if (ids.length > MAX_UPLOADS_PER_MESSAGE) throw new BadRequestException({ error: `حد أقصى ${MAX_UPLOADS_PER_MESSAGE} مرفقات في الرسالة` });
     if (msg.length > 20_000) throw new BadRequestException({ error: "الرسالة طويلة جداً" });
     const s = await this.sessionFor(user, sessionId, true);
     this.anthropic();
@@ -214,14 +245,30 @@ export class AssistantService implements OnModuleInit {
     if (Number(last.rows[0]?.ctx ?? 0) > CONTEXT_LIMIT) {
       throw new BadRequestException({ error: "هذه المحادثة أصبحت طويلة جداً — ابدأ محادثة جديدة.", code: "ASSISTANT_CHAT_TOO_LONG" });
     }
+    if (ids.length) {
+      const own = await this.pool.query<{ id: number; size: number }>(
+        `select id, size_bytes as size from assistant_uploads where id = any($1::int[]) and user_id = $2 and (session_id is null or session_id = $3)`,
+        [ids, user.id, sessionId]);
+      if (own.rowCount !== ids.length) throw new BadRequestException({ error: "مرفق غير موجود — أعد رفعه" });
+      const used = await this.pool.query<{ s: string }>(`select coalesce(sum(size_bytes), 0)::text as s from assistant_uploads where session_id = $1`, [sessionId]);
+      const adding = own.rows.reduce((a, r) => a + Number(r.size), 0);
+      if (Number(used.rows[0]?.s ?? 0) + adding > MAX_SESSION_UPLOAD_BYTES) {
+        throw new BadRequestException({ error: "مرفقات هذه المحادثة تجاوزت 20 ميغابايت — ابدأ محادثة جديدة لهذه الملفات", code: "ASSISTANT_UPLOADS_FULL" });
+      }
+    }
     // One run per chat at a time.
     const claim = await this.pool.query(
       `update assistant_sessions set status = 'running', last_error = null, updated_at = now(),
               title = case when title = '' then $2 else title end
-       where id = $1 and status <> 'running' returning id`, [sessionId, titleOf(msg)]);
+       where id = $1 and status <> 'running' returning id`, [sessionId, titleOf(msg) || "مرفقات"]);
     if (!claim.rowCount) throw new BadRequestException({ error: "المساعد ما زال يعمل على رسالتك السابقة", code: "ASSISTANT_BUSY" });
     await this.repairDangling(sessionId);
-    await this.append(sessionId, "user", [{ type: "text", text: msg }]);
+    if (ids.length) await this.pool.query(`update assistant_uploads set session_id = $1 where id = any($2::int[])`, [sessionId, ids]);
+    // Attachments are stored as references and expanded on every request (see expand()).
+    await this.append(sessionId, "user", [
+      ...ids.map((id) => ({ type: "dara_upload", id })),
+      ...(msg ? [{ type: "text", text: msg }] : [{ type: "text", text: "(see the attached files)" }]),
+    ]);
     const me = await this.pool.query(`select name from users where id = $1`, [user.id]);
     const name = me.rows[0]?.name || user.email;
     this.running.add(sessionId);
@@ -229,6 +276,30 @@ export class AssistantService implements OnModuleInit {
       .catch((err) => this.log.error(`run ${sessionId} crashed: ${err?.message || err}`))
       .finally(() => this.running.delete(sessionId));
     return { ok: true, sessionId: s.id };
+  }
+
+  /** Replace each stored attachment reference with the block Claude reads. Same bytes every time → cache hits. */
+  private async expand(sessionId: number, rows: Array<{ role: string; content: any }>) {
+    const needs = rows.some((r) => r.role === "user" && Array.isArray(r.content) && r.content.some((b: any) => b?.type === "dara_upload"));
+    const ups = new Map<number, { name: string; media_type: string; kind: string; data: Buffer }>();
+    if (needs) {
+      const { rows: u } = await this.pool.query(`select id, name, media_type, kind, data from assistant_uploads where session_id = $1`, [sessionId]);
+      for (const x of u) ups.set(x.id, x);
+    }
+    return rows.map((r) => {
+      if (r.role !== "user" || !Array.isArray(r.content) || !needs) return { role: r.role, content: r.content };
+      return {
+        role: r.role,
+        content: r.content.map((b: any) => {
+          if (b?.type !== "dara_upload") return b;
+          const u = ups.get(Number(b.id));
+          if (!u) return { type: "text", text: "[an attachment that is no longer available]" };
+          if (u.kind === "image") return { type: "image", source: { type: "base64", media_type: u.media_type, data: u.data.toString("base64") } };
+          if (u.kind === "pdf") return { type: "document", title: u.name, source: { type: "base64", media_type: "application/pdf", data: u.data.toString("base64") } };
+          return { type: "document", title: u.name, source: { type: "text", media_type: "text/plain", data: u.data.toString("utf8") } };
+        }),
+      };
+    });
   }
 
   /** A run cut short after Claude asked for tools leaves tool calls with no result; the API refuses that history. */
@@ -269,7 +340,7 @@ export class AssistantService implements OnModuleInit {
         if ((await this.monthSpend()) >= this.capUsd) { finalError = "cap"; break; }
         const hist = await this.pool.query<{ role: "user" | "assistant"; content: any }>(
           `select role, content from assistant_messages where session_id = $1 order by seq`, [sessionId]);
-        const messages = hist.rows.map((r) => ({ role: r.role, content: r.content })) as Anthropic.Beta.BetaMessageParam[];
+        const messages = (await this.expand(sessionId, hist.rows)) as Anthropic.Beta.BetaMessageParam[];
 
         const res = await client.beta.messages.stream({
           model,
@@ -309,6 +380,8 @@ export class AssistantService implements OnModuleInit {
   }
 }
 
+const cleanIds = (v: unknown): number[] =>
+  Array.from(new Set((Array.isArray(v) ? v : []).map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))).slice(0, 20);
 const round = (n: number) => Math.round(n * 10000) / 10000;
 const titleOf = (t?: string) => String(t ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
 
@@ -329,7 +402,10 @@ function describe(err: unknown): string {
  * The chat as the console shows it: the person's words, Claude's text, and one line per tool call
  * (its purpose, never the SQL or HTML), with the file a tool made. Thinking blocks are not shown.
  */
-export function toDisplay(rows: Array<{ seq: number; role: string; content: any; cost: number; stop_reason: string | null; created_at: string }>) {
+export function toDisplay(
+  rows: Array<{ seq: number; role: string; content: any; cost: number; stop_reason: string | null; created_at: string }>,
+  uploads: Map<number, { id: number; name: string; kind: string; size: number }> = new Map(),
+) {
   const results = new Map<string, { isError: boolean; fileId?: number }>();
   for (const r of rows) {
     if (r.role !== "user" || !Array.isArray(r.content)) continue;
@@ -344,8 +420,10 @@ export function toDisplay(rows: Array<{ seq: number; role: string; content: any;
   for (const r of rows) {
     const blocks = Array.isArray(r.content) ? r.content : [];
     if (r.role === "user") {
-      const text = blocks.filter((b: any) => b?.type === "text").map((b: any) => b.text).join("\n").trim();
-      if (text) items.push({ type: "user", seq: r.seq, text, at: r.created_at });
+      const atts = blocks.filter((b: any) => b?.type === "dara_upload").map((b: any) => uploads.get(Number(b.id)) ?? { id: Number(b.id), name: "?", kind: "text", size: 0 });
+      let text = blocks.filter((b: any) => b?.type === "text").map((b: any) => b.text).join("\n").trim();
+      if (atts.length && text === "(see the attached files)") text = "";
+      if (text || atts.length) items.push({ type: "user", seq: r.seq, text, attachments: atts, at: r.created_at });
       continue;
     }
     for (const b of blocks) {

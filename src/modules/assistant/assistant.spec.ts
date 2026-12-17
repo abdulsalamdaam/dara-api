@@ -57,3 +57,39 @@ describe("toDisplay", () => {
     assert.equal(JSON.stringify(items).includes("select count"), false);
   });
 });
+
+import ExcelJS from "exceljs";
+import { prepareUpload } from "./assistant.uploads";
+
+describe("prepareUpload", () => {
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  it("accepts a PNG by its bytes", async () => assert.equal((await prepareUpload("a.png", "image/png", png)).kind, "image"));
+  it("refuses a fake image", async () => assert.rejects(prepareUpload("a.png", "image/png", Buffer.from("not an image"))));
+  it("accepts a PDF", async () => assert.equal((await prepareUpload("r.pdf", "application/pdf", Buffer.from("%PDF-1.7\n..."))).kind, "pdf"));
+  it("reads text", async () => {
+    const p = await prepareUpload("x.csv", "text/csv", Buffer.from("a,b\n1,2"));
+    assert.equal(p.kind, "text"); assert.equal(p.data.toString(), "a,b\n1,2");
+  });
+  it("turns an xlsx into CSV text with Arabic intact", async () => {
+    const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet("العملاء");
+    ws.addRow(["الاسم", "المبلغ"]); ws.addRow(["محمد", 1500]);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const p = await prepareUpload("c.xlsx", "", buf);
+    assert.equal(p.kind, "text");
+    assert.match(p.data.toString(), /Sheet: العملاء/); assert.match(p.data.toString(), /محمد,1500/);
+  });
+  it("refuses Word with a hint", async () => assert.rejects(prepareUpload("a.docx", "", Buffer.from("PK..")), /PDF/));
+  it("refuses over 10 MB", async () => assert.rejects(prepareUpload("big.txt", "text/plain", Buffer.alloc(10 * 1024 * 1024 + 1, 97))));
+});
+
+describe("toDisplay attachments", () => {
+  it("shows attachment chips on the user's message", () => {
+    const items = toDisplay(
+      [{ seq: 1, role: "user", content: [{ type: "dara_upload", id: 7 }, { type: "text", text: "(see the attached files)" }], cost: 0, stop_reason: null, created_at: "" }],
+      new Map([[7, { id: 7, name: "عقد.pdf", kind: "pdf", size: 10 }]]),
+    );
+    assert.equal(items.length, 1);
+    assert.equal(items[0].text, "");
+    assert.equal(items[0].attachments[0].name, "عقد.pdf");
+  });
+});

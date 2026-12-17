@@ -21,7 +21,7 @@ export const ASSISTANT_DB_ROLE = "dara_assistant_ro";
 
 export const BLOCKED_TABLES = new Set([
   "zatca_credentials", "phone_otp_tokens", "email_otp_tokens", "app_settings",
-  "assistant_sessions", "assistant_messages", "assistant_files",
+  "assistant_sessions", "assistant_messages", "assistant_files", "assistant_uploads",
 ]);
 
 /** Column names that never leave the database through the assistant. */

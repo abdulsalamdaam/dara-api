@@ -1,4 +1,7 @@
-import { Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Param, ParseIntPipe, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Injectable, Param, ParseIntPipe, Post, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import type { Response } from "express";
+import { MAX_UPLOAD_BYTES } from "./assistant.uploads";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
 import { JwtAuthGuard, type AuthUser } from "../../common/guards/jwt-auth.guard";
@@ -44,14 +47,28 @@ export class AssistantController {
   }
 
   @Post("sessions")
-  create(@Req() req: any, @Body() body: any) { return this.svc.createSession(this.me(req), body?.text); }
+  create(@Req() req: any, @Body() body: any) { return this.svc.createSession(this.me(req), body?.text, body?.uploadIds); }
 
   @Get("sessions/:id")
   session(@Req() req: any, @Param("id", ParseIntPipe) id: number) { return this.svc.getSession(this.me(req), id); }
 
   @Post("sessions/:id/messages")
   message(@Req() req: any, @Param("id", ParseIntPipe) id: number, @Body() body: any) {
-    return this.svc.postMessage(this.me(req), id, body?.text);
+    return this.svc.postMessage(this.me(req), id, body?.text, body?.uploadIds);
+  }
+
+  /** Attach a file (multipart `file`): images, PDF, text, Excel. Returns the id to send with the message. */
+  @Post("uploads")
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } }))
+  upload(@Req() req: any, @UploadedFile() file: any) { return this.svc.upload(this.me(req), file); }
+
+  @Get("uploads/:id")
+  async uploadFile(@Req() req: any, @Param("id", ParseIntPipe) id: number, @Res() res: Response) {
+    const u = await this.svc.getUpload(this.me(req), id);
+    res.setHeader("Content-Type", u.mediaType === "text/plain" ? "text/plain; charset=utf-8" : u.mediaType);
+    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(u.name)}`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.send(u.data);
   }
 
   @Get("files/:id")
