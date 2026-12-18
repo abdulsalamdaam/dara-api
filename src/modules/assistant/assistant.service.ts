@@ -367,10 +367,13 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy, BeforeAp
           system,
           tools: ASSISTANT_TOOLS,
           messages,
-          thinking: { type: "adaptive" },
+          // Reasoning blocks are bound to the exact system prompt + tools they were made with; after a
+          // deploy changes either, drop the old blocks instead of failing the whole chat.
+          thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
           output_config: { effort: (process.env.ASSISTANT_EFFORT as any) || "high" },
           cache_control: { type: "ephemeral" },
-          ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+          betas: ["thinking-binding-controls-2026-08-01", ...(fallback ? ["server-side-fallback-2026-07-01"] : [])],
+          ...(fallback ? { fallbacks: "default" as const } : {}),
         } as any).finalMessage();
 
         const cost = costUsd([model, res.model], res.usage as any);
