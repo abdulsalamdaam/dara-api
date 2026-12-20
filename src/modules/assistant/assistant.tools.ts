@@ -79,7 +79,7 @@ export const ASSISTANT_TOOLS: Anthropic.Beta.BetaTool[] = [
   },
   {
     name: "create_document",
-    description: "Save a document the user can open and download: a PDF (report, letter, summary) or a visual design (screen mockup, poster, social image). Give a complete self-contained HTML page following the file rules in your instructions. Use <dara-logo> and <dara-pattern> for the real brand assets.",
+    description: "Save a document the user can open and download: a PDF (report, letter, summary) or a visual design (screen mockup, poster, social image). Give a complete self-contained HTML page following the file rules in your instructions. Use <dara-logo> and <dara-pattern> for the real brand assets, and <dara-image id='N'> for an image the user attached in this chat.",
     input_schema: {
       type: "object",
       properties: {
@@ -148,6 +148,30 @@ export function sanitizeHtml(html: string): string {
     .slice(0, 400_000);
 }
 
+const MAX_DOC_CHARS = 12 * 1024 * 1024;
+
+/** <dara-image id="N" …> → <img src="data:…"> with the bytes of image N, if it was attached in this same chat. */
+async function expandImageTags(html: string, ctx: ToolContext): Promise<string> {
+  const tags = [...html.matchAll(/<dara-image\b[^>]*?>(\s*<\/dara-image>)?/gi)];
+  if (!tags.length) return html;
+  const ids = [...new Set(tags.map((m) => Number((m[0].match(/\bid\s*=\s*["']?(\d+)/i) || [])[1])).filter((n) => n > 0))];
+  const { rows } = ids.length
+    ? await ctx.appPool.query<{ id: number; media_type: string; data: Buffer }>(
+        `select id, media_type, data from assistant_uploads where session_id = $1 and kind = 'image' and id = any($2::int[])`, [ctx.sessionId, ids])
+    : { rows: [] as Array<{ id: number; media_type: string; data: Buffer }> };
+  const byId = new Map(rows.map((r) => [r.id, `data:${r.media_type};base64,${r.data.toString("base64")}`]));
+  return html.replace(/<dara-image\b[^>]*?>(\s*<\/dara-image>)?/gi, (t) => {
+    const id = Number((t.match(/\bid\s*=\s*["']?(\d+)/i) || [])[1]);
+    const src = byId.get(id);
+    if (!src) return "";
+    const pick = (name: string) => (t.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i")) || [])[1] ?? "";
+    const style = pick("style").replace(/url\s*\(|expression\s*\(|[<>"]/gi, "");
+    const cls = pick("class").replace(/[^\w\s-]/g, "");
+    const alt = pick("alt").replace(/[<>"]/g, "");
+    return `<img src="${src}" alt="${alt}"${cls ? ` class="${cls}"` : ""}${style ? ` style="${style}"` : ""}>`;
+  });
+}
+
 export async function runTool(name: string, input: any, ctx: ToolContext): Promise<ToolOutcome> {
   try {
     switch (name) {
@@ -164,7 +188,9 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
       case "create_document": {
         const kind = input?.kind === "design" ? "design" : "pdf";
         const title = String(input?.title ?? "").slice(0, 160) || (kind === "pdf" ? "مستند" : "تصميم");
-        const html = expandBrandTags(sanitizeHtml(input?.html));
+        let html = expandBrandTags(sanitizeHtml(input?.html));
+        html = await expandImageTags(html, ctx);
+        if (html.length > MAX_DOC_CHARS) return { result: "the design is too large with these images — use fewer or smaller attached images", isError: true };
         if (html.length < 20) return { result: "the html is empty", isError: true };
         const { rows } = await ctx.appPool.query<{ id: number }>(
           `insert into assistant_files (session_id, user_id, kind, title, body) values ($1, $2, $3, $4, $5) returning id`,

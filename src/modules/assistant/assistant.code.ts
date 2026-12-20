@@ -86,6 +86,7 @@ export async function searchCode(repo: string, query: string) {
   const body: any = await res.json();
   return {
     repo: r, query, total: body.total_count,
+    note: "GitHub search only indexes the production branch (main). Features still on staging (master) — e.g. new modules — will not show here; confirm with find_code_files, which reads master. Zero results is not proof a feature doesn't exist.",
     results: (body.items ?? []).map((i: any) => ({
       path: i.path,
       snippets: (i.text_matches ?? []).map((m: any) => String(m.fragment).slice(0, 400)),

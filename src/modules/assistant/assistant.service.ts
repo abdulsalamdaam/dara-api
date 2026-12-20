@@ -309,13 +309,16 @@ export class AssistantService implements OnModuleInit, OnModuleDestroy, BeforeAp
       if (r.role !== "user" || !Array.isArray(r.content) || !needs) return { role: r.role, content: r.content };
       return {
         role: r.role,
-        content: r.content.map((b: any) => {
-          if (b?.type !== "dara_upload") return b;
+        content: r.content.flatMap((b: any) => {
+          if (b?.type !== "dara_upload") return [b];
           const u = ups.get(Number(b.id));
-          if (!u) return { type: "text", text: "[an attachment that is no longer available]" };
-          if (u.kind === "image") return { type: "image", source: { type: "base64", media_type: u.media_type, data: u.data.toString("base64") } };
-          if (u.kind === "pdf") return { type: "document", title: u.name, source: { type: "base64", media_type: "application/pdf", data: u.data.toString("base64") } };
-          return { type: "document", title: u.name, source: { type: "text", media_type: "text/plain", data: u.data.toString("utf8") } };
+          if (!u) return [{ type: "text", text: "[an attachment that is no longer available]" }];
+          if (u.kind === "image") return [
+            { type: "text", text: `[attached image id=${b.id} «${u.name}» — use it in a design with <dara-image id="${b.id}">]` },
+            { type: "image", source: { type: "base64", media_type: u.media_type, data: u.data.toString("base64") } },
+          ];
+          if (u.kind === "pdf") return [{ type: "document", title: u.name, source: { type: "base64", media_type: "application/pdf", data: u.data.toString("base64") } }];
+          return [{ type: "document", title: u.name, source: { type: "text", media_type: "text/plain", data: u.data.toString("utf8") } }];
         }),
       };
     });

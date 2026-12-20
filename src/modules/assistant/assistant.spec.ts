@@ -110,3 +110,10 @@ describe("brand tags", () => {
     assert.match(out, /<pattern id="dp\d+"/); assert.match(out, /fill-opacity="0.2"/);
   });
 });
+
+describe("search_code note", () => {
+  it("is documented in the source", async () => {
+    const src = (await import("node:fs")).readFileSync(require("node:path").join(__dirname, "assistant.code.ts"), "utf8");
+    assert.match(src, /only indexes the production branch/);
+  });
+});
