@@ -11,12 +11,13 @@ import { scopeId } from "../../common/scope";
 import { accountPlan } from "../../common/account-plan";
 import { resolvePackage } from "../../common/packages";
 import { RER_REGIONS, RER_REGION_CODES } from "./rer.map";
-import { marketWhere, parseMarketFilter, PSM } from "./rer.market";
+import { marketWhere, outlineOf, parseMarketFilter, PSM } from "./rer.market";
 import { RerClientService } from "./rer.client.service";
 import { RerSyncService, riyadhToday } from "./rer.sync.service";
 
 const rowsOf = (r: any): any[] => r?.rows ?? r ?? [];
 const MAX_POINTS = 4000;
+
 
 /**
  * «السجل العقاري ← الخريطة والصفقات»: ownership transfers from RER on a map,
@@ -81,6 +82,22 @@ export class RerMarketController {
     return { cities, districts };
   }
 
+  /** Filter choices for a region: usages and property types RER gave, with counts. */
+  @Get("options")
+  @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
+  async options(@CurrentUser() user: AuthUser, @Query("region") region: string) {
+    await this.assertAllowed(user);
+    const code = String(region ?? "001").padStart(3, "0");
+    if (!RER_REGION_CODES.includes(code)) return { usages: [], types: [] };
+    const usages = rowsOf(await this.db.execute(sql`
+      select re_usage as code, max(re_usage_ar) as "nameAr", max(re_usage_en) as "nameEn", count(*)::int as count
+      from rer_transactions where region_code = ${code} and re_usage is not null group by re_usage order by count(*) desc`));
+    const types = rowsOf(await this.db.execute(sql`
+      select re_type as code, max(re_type_ar) as "nameAr", max(re_type_en) as "nameEn", count(*)::int as count
+      from rer_transactions where region_code = ${code} and re_type is not null group by re_type order by count(*) desc`));
+    return { usages, types };
+  }
+
   /** Map pins: [id, lat, lng, amount, area, transferType, date] — compact, newest first, capped. */
   @Get("points")
   @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
@@ -131,6 +148,18 @@ export class RerMarketController {
       select count(*)::int as n from rer_transactions t
       where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
         and not exists (select 1 from rer_transactions x where x.region_code = t.region_code and x.district_code = t.district_code and x.lat is not null)`));
+    // Outline per district: the convex hull of every located parcel RER ever gave for it (RER has no
+    // district boundaries; this is "where its deals are"). Only for districts on the map.
+    const wanted = new Set(rows.map((r: any) => r.code));
+    const pts = rowsOf(await this.db.execute(sql`
+      select distinct district_code as c, round(lat::numeric, 5)::float8 as lat, round(lng::numeric, 5)::float8 as lng
+      from rer_transactions where region_code = ${f.region} and lat is not null and district_code is not null`));
+    const by = new Map<string, Array<[number, number]>>();
+    for (const p of pts) {
+      if (!wanted.has(p.c)) continue;
+      (by.get(p.c) ?? by.set(p.c, []).get(p.c)!).push([p.lat, p.lng]);
+    }
+    for (const r of rows as any[]) r.outline = outlineOf(by.get(r.code) ?? []);
     return { districts: rows, unplaced: unplaced?.n ?? 0 };
   }
 
@@ -177,7 +206,8 @@ export class RerMarketController {
     await this.assertAllowed(user);
     const f = parseMarketFilter(q, riyadhToday());
     const page = Math.max(1, Math.floor(Number(q?.page) || 1));
-    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(q?.pageSize) || 20)));
+    // Up to 5,000 rows for the CSV export; the table asks for 10–50.
+    const pageSize = Math.min(5000, Math.max(1, Math.floor(Number(q?.pageSize) || 20)));
     const where = marketWhere(f);
     const [tot] = rowsOf(await this.db.execute(sql`select count(*)::int as n from rer_transactions t where ${where}`));
     const items = rowsOf(await this.db.execute(sql`
