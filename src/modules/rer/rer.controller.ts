@@ -191,7 +191,7 @@ export class RerMarketController {
              percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
              avg(nullif(t.amount, 0))::float8 as "avgPrice"
       from rer_transactions t where ${marketWhere(f, { ignoreDistrict: true })} and t.district_code is not null
-      group by t.district_code order by count(*) desc limit 12`));
+      group by t.district_code order by count(*) desc limit 300`));
     const usage = rowsOf(await this.db.execute(sql`
       select t.re_usage as code, max(t.re_usage_ar) as "nameAr", max(t.re_usage_en) as "nameEn", count(*)::int as count
       from rer_transactions t where ${where} and t.re_usage is not null
