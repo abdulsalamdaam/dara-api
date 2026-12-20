@@ -59,6 +59,7 @@ import { PlanTransitionModule } from "./modules/plan-transition/plan-transition.
 import { LimitsModule } from "./modules/limits/limits.module";
 import { DueEmailModule } from "./modules/due-email/due-email.module";
 import { RerModule } from "./modules/rer/rer.module";
+import { RegaModule } from "./modules/rega/rega.module";
 import { AssistantModule } from "./modules/assistant/assistant.module";
 
 @Module({
@@ -162,6 +163,7 @@ import { AssistantModule } from "./modules/assistant/assistant.module";
     LimitsModule,
     DueEmailModule,
     RerModule,
+    RegaModule,
     AssistantModule,
   ],
   providers: [

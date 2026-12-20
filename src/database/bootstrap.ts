@@ -922,6 +922,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.warn(`ensure admin assistant failed: ${err?.message || err}`);
     }
+    // 0108: REGA rental indicators (places, monthly indicators, sync queue). Only the map's rent layer reads them; a failure leaves it empty.
+    try {
+      const rg = findSqlFile(join("drizzle", "0108_rega_indicators.sql"));
+      if (rg) await client.query(readFileSync(rg, "utf8"));
+      else log.warn("0108_rega_indicators.sql not found — the REGA rent indicators have no tables");
+    } catch (err: any) {
+      log.warn(`ensure rega indicators failed: ${err?.message || err}`);
+    }
     // finance-v2: 0101 journal bills (a supplier's opening balance from a journal line). The bills list joins it, so a failure is an error.
     try { // finance-v2:
       const fv2Jb = findSqlFile(join("drizzle", "0101_finance_v2_journal_bills.sql")); // finance-v2:
