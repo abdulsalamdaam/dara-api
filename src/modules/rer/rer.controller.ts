@@ -12,6 +12,7 @@ import { accountPlan } from "../../common/account-plan";
 import { resolvePackage } from "../../common/packages";
 import { RER_REGIONS, RER_REGION_CODES } from "./rer.map";
 import { marketWhere, outlineOf, parseMarketFilter, PSM } from "./rer.market";
+import { boundsOf, mainRing, matchDistricts, type GeoDistrict, type LatLng } from "./rer.places";
 import { RerClientService } from "./rer.client.service";
 import { RerSyncService, riyadhToday } from "./rer.sync.service";
 
@@ -38,6 +39,34 @@ export class RerMarketController {
     }
   }
 
+  /** Each RER district of a region → its official outline's place (rega_places), matched by name and position. */
+  private async geoDistricts(region: string): Promise<Map<string, GeoDistrict>> {
+    const [rer, geo] = await Promise.all([
+      this.db.execute(sql`
+        select district_code as code, max(district_ar) as "nameAr", mode() within group (order by city_ar) as "cityAr",
+               percentile_cont(0.5) within group (order by lat)::float8 as lat,
+               percentile_cont(0.5) within group (order by lng)::float8 as lng
+        from rer_transactions where region_code = ${region} and district_code is not null group by district_code`),
+      this.db.execute(sql`
+        select d.id, d.city_id as "cityId", d.name_ar as "nameAr", c.name_ar as "cityAr", d.lat::float8 as lat, d.lng::float8 as lng
+        from rega_places d left join rega_places c on c.kind = 'city' and c.id = d.city_id
+        where d.kind = 'district' and d.region_id = ${Number(region)} and d.outline is not null`),
+    ]);
+    return matchDistricts(rowsOf(rer), rowsOf(geo));
+  }
+
+  private async outlines(ids: number[]): Promise<Map<number, LatLng[]>> {
+    const out = new Map<number, LatLng[]>();
+    if (!ids.length) return out;
+    const rows = rowsOf(await this.db.execute(sql`
+      select id, outline from rega_places where kind = 'district' and id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`));
+    for (const r of rows) {
+      const ring = mainRing(r.outline);
+      if (ring) out.set(Number(r.id), ring);
+    }
+    return out;
+  }
+
   /** Regions with how many transfers each holds, and how fresh the data is. */
   @Get("meta")
   @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
@@ -62,13 +91,17 @@ export class RerMarketController {
     };
   }
 
-  /** Cities and districts of a region that have transfers, for the filter lists. */
+  /**
+   * Cities and districts of a region that have transfers, for the filter lists. `bounds`
+   * ([south, west, north, east]) is where the map goes when one is picked — each district's,
+   * and the region's own (its cities).
+   */
   @Get("places")
   @RequirePermissions(PERMISSIONS.PROPERTIES_VIEW)
   async places(@CurrentUser() user: AuthUser, @Query("region") region: string) {
     await this.assertAllowed(user);
     const code = String(region ?? "001").padStart(3, "0");
-    if (!RER_REGION_CODES.includes(code)) return { cities: [], districts: [] };
+    if (!RER_REGION_CODES.includes(code)) return { cities: [], districts: [], bounds: null };
     const cities = rowsOf(await this.db.execute(sql`
       select city_code as code, max(city_ar) as "nameAr", max(city_en) as "nameEn", count(*)::int as count,
              avg(lat) as lat, avg(lng) as lng
@@ -79,7 +112,19 @@ export class RerMarketController {
              count(*)::int as count, avg(lat) as lat, avg(lng) as lng
       from rer_transactions where region_code = ${code} and district_code is not null
       group by district_code order by max(district_ar)`));
-    return { cities, districts };
+    const geo = await this.geoDistricts(code);
+    const rings = await this.outlines([...new Set([...geo.values()].map((g) => Number(g.id)))]);
+    for (const d of districts as any[]) {
+      const g = geo.get(d.code);
+      const ring = g ? rings.get(Number(g.id)) : undefined;
+      d.bounds = ring ? boundsOf(ring) : d.lat != null && d.lng != null ? boundsOf(outlineOf([[Number(d.lat), Number(d.lng)]])!) : null;
+      d.regaId = g ? Number(g.id) : null;
+      d.regaCityId = g?.cityId != null ? Number(g.cityId) : null;
+    }
+    const towns = rowsOf(await this.db.execute(sql`
+      select lat::float8 as lat, lng::float8 as lng from rega_places
+      where kind = 'city' and region_id = ${Number(code)} and lat is not null and lng is not null`));
+    return { cities, districts, bounds: boundsOf(towns.map((t: any) => [t.lat, t.lng] as LatLng)) };
   }
 
   /** Filter choices for a region: usages and property types RER gave, with counts. */
@@ -121,8 +166,8 @@ export class RerMarketController {
 
   /**
    * The district layer: one bubble per district for the same filters — count, median price per m²,
-   * placed at the district's centre (the median of every located parcel RER ever gave for it, any
-   * date), so a district still shows when this period's transfers came without coordinates.
+   * with its official outline (rega_places). A district with no match falls back to the hull and
+   * centre of every located parcel RER ever gave for it; with neither, it is counted as unplaced.
    * Ignores a district pick, so the chosen one is highlighted among its neighbours.
    */
   @Get("districts")
@@ -141,15 +186,11 @@ export class RerMarketController {
              count(*)::int as count, coalesce(sum(t.amount), 0)::float8 as value,
              percentile_cont(0.5) within group (order by ${PSM})::float8 as "medianPsm",
              max(c.lat) as lat, max(c.lng) as lng
-      from rer_transactions t join c on c.district_code = t.district_code
+      from rer_transactions t left join c on c.district_code = t.district_code
       where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
       group by t.district_code`));
-    const [unplaced] = rowsOf(await this.db.execute(sql`
-      select count(*)::int as n from rer_transactions t
-      where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
-        and not exists (select 1 from rer_transactions x where x.region_code = t.region_code and x.district_code = t.district_code and x.lat is not null)`));
-    // Outline per district: the convex hull of every located parcel RER ever gave for it (RER has no
-    // district boundaries; this is "where its deals are"). Only for districts on the map.
+    const geo = await this.geoDistricts(f.region);
+    const rings = await this.outlines([...new Set(rows.map((r: any) => Number(geo.get(r.code)?.id)).filter(Boolean))]);
     const wanted = new Set(rows.map((r: any) => r.code));
     const pts = rowsOf(await this.db.execute(sql`
       select distinct district_code as c, round(lat::numeric, 5)::float8 as lat, round(lng::numeric, 5)::float8 as lng
@@ -159,8 +200,15 @@ export class RerMarketController {
       if (!wanted.has(p.c)) continue;
       (by.get(p.c) ?? by.set(p.c, []).get(p.c)!).push([p.lat, p.lng]);
     }
-    for (const r of rows as any[]) r.outline = outlineOf(by.get(r.code) ?? []);
-    return { districts: rows, unplaced: unplaced?.n ?? 0 };
+    for (const r of rows as any[]) {
+      const g = geo.get(r.code);
+      const ring = g ? rings.get(Number(g.id)) : undefined;
+      if (g && ring) Object.assign(r, { outline: ring, lat: g.lat ?? r.lat, lng: g.lng ?? r.lng });
+      else r.outline = outlineOf(by.get(r.code) ?? []);
+    }
+    const placed = rows.filter((r: any) => r.lat != null && r.lng != null);
+    const unplaced = rows.reduce((n: number, r: any) => n + (r.lat == null || r.lng == null ? r.count : 0), 0);
+    return { districts: placed, unplaced };
   }
 
   /** Market numbers for the same filters: totals, price per m², monthly trend, top districts. */
