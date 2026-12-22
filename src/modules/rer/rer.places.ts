@@ -87,3 +87,9 @@ export function boundsOf(points: LatLng[]): Bounds | null {
   }
   return b;
 }
+
+/** Inside `b` with ~40 km to spare; true when the extent is unknown. */
+export function inBounds([la, ln]: LatLng, b: Bounds | null): boolean {
+  const m = 0.4;
+  return !b || (la >= b[0] - m && la <= b[2] + m && ln >= b[1] - m && ln <= b[3] + m);
+}

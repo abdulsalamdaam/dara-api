@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { boundsOf, mainRing, matchDistricts, placeKey, type GeoDistrict } from "./rer.places";
+import { boundsOf, inBounds, mainRing, matchDistricts, placeKey, type GeoDistrict } from "./rer.places";
 
 const geo = (id: number, nameAr: string, cityAr: string, lat: number, lng: number): GeoDistrict => ({ id, cityId: 1, nameAr, cityAr, lat, lng });
 
@@ -39,4 +39,11 @@ test("mainRing: largest ring, lat first; bounds", () => {
   assert.deepEqual(boundsOf(ring), [24, 46, 24.1, 46.1]);
   assert.equal(mainRing(null), null);
   assert.equal(boundsOf([]), null);
+});
+
+test("inBounds: coordinates filed under the wrong region are refused", () => {
+  const makkah: [number, number, number, number] = [18.97, 39.03, 22.8, 42.85];
+  assert.equal(inBounds([24.97, 46.63], makkah), false);
+  assert.equal(inBounds([21.3, 39.7], makkah), true);
+  assert.equal(inBounds([24.97, 46.63], null), true);
 });

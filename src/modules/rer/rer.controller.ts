@@ -12,7 +12,7 @@ import { accountPlan } from "../../common/account-plan";
 import { resolvePackage } from "../../common/packages";
 import { RER_REGIONS, RER_REGION_CODES } from "./rer.map";
 import { marketWhere, outlineOf, parseMarketFilter, PSM } from "./rer.market";
-import { boundsOf, mainRing, matchDistricts, type GeoDistrict, type LatLng } from "./rer.places";
+import { boundsOf, inBounds, mainRing, matchDistricts, type Bounds, type GeoDistrict, type LatLng } from "./rer.places";
 import { RerClientService } from "./rer.client.service";
 import { RerSyncService, riyadhToday } from "./rer.sync.service";
 
@@ -53,6 +53,14 @@ export class RerMarketController {
         where d.kind = 'district' and d.region_id = ${Number(region)} and d.outline is not null`),
     ]);
     return matchDistricts(rowsOf(rer), rowsOf(geo));
+  }
+
+  /** Extent of a region's cities — also the check that a transfer's coordinates really are in its region. */
+  private async regionBounds(region: string): Promise<Bounds | null> {
+    const towns = rowsOf(await this.db.execute(sql`
+      select lat::float8 as lat, lng::float8 as lng from rega_places
+      where kind = 'city' and region_id = ${Number(region)} and lat is not null and lng is not null`));
+    return boundsOf(towns.map((t: any) => [t.lat, t.lng] as LatLng));
   }
 
   private async outlines(ids: number[]): Promise<Map<number, LatLng[]>> {
@@ -112,19 +120,16 @@ export class RerMarketController {
              count(*)::int as count, avg(lat) as lat, avg(lng) as lng
       from rer_transactions where region_code = ${code} and district_code is not null
       group by district_code order by max(district_ar)`));
-    const geo = await this.geoDistricts(code);
+    const [geo, bounds] = await Promise.all([this.geoDistricts(code), this.regionBounds(code)]);
     const rings = await this.outlines([...new Set([...geo.values()].map((g) => Number(g.id)))]);
     for (const d of districts as any[]) {
       const g = geo.get(d.code);
       const ring = g ? rings.get(Number(g.id)) : undefined;
-      d.bounds = ring ? boundsOf(ring) : d.lat != null && d.lng != null ? boundsOf(outlineOf([[Number(d.lat), Number(d.lng)]])!) : null;
+      d.bounds = ring ? boundsOf(ring) : d.lat != null && d.lng != null && inBounds([Number(d.lat), Number(d.lng)], bounds) ? boundsOf(outlineOf([[Number(d.lat), Number(d.lng)]])!) : null;
       d.regaId = g ? Number(g.id) : null;
       d.regaCityId = g?.cityId != null ? Number(g.cityId) : null;
     }
-    const towns = rowsOf(await this.db.execute(sql`
-      select lat::float8 as lat, lng::float8 as lng from rega_places
-      where kind = 'city' and region_id = ${Number(code)} and lat is not null and lng is not null`));
-    return { cities, districts, bounds: boundsOf(towns.map((t: any) => [t.lat, t.lng] as LatLng)) };
+    return { cities, districts, bounds };
   }
 
   /** Filter choices for a region: usages and property types RER gave, with counts. */
@@ -189,7 +194,7 @@ export class RerMarketController {
       from rer_transactions t left join c on c.district_code = t.district_code
       where ${marketWhere(f, { ignoreDistrict: true, ignoreBbox: true })}
       group by t.district_code`));
-    const geo = await this.geoDistricts(f.region);
+    const [geo, region] = await Promise.all([this.geoDistricts(f.region), this.regionBounds(f.region)]);
     const rings = await this.outlines([...new Set(rows.map((r: any) => Number(geo.get(r.code)?.id)).filter(Boolean))]);
     const wanted = new Set(rows.map((r: any) => r.code));
     const pts = rowsOf(await this.db.execute(sql`
@@ -204,7 +209,8 @@ export class RerMarketController {
       const g = geo.get(r.code);
       const ring = g ? rings.get(Number(g.id)) : undefined;
       if (g && ring) Object.assign(r, { outline: ring, lat: g.lat ?? r.lat, lng: g.lng ?? r.lng });
-      else r.outline = outlineOf(by.get(r.code) ?? []);
+      else if (r.lat != null && r.lng != null && inBounds([r.lat, r.lng], region)) r.outline = outlineOf(by.get(r.code) ?? []);
+      else Object.assign(r, { lat: null, lng: null }); // no place, or coordinates outside the region it was filed under
     }
     const placed = rows.filter((r: any) => r.lat != null && r.lng != null);
     const unplaced = rows.reduce((n: number, r: any) => n + (r.lat == null || r.lng == null ? r.count : 0), 0);
