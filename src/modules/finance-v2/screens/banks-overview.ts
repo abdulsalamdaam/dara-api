@@ -54,7 +54,7 @@ export async function banksOverview(q: Sql, pool: Fv2Pool, scope: number, today 
     ? { applicable: true, trustBalance: fromHalalas(cm.trustBal), landlordsDue: fromHalalas(cm.lp), deposits: fromHalalas(cm.dep), transit: fromHalalas(cm.transit),
         // Every part of what the trust account should hold, so the card's lines add up to the balance (note 1: the
         // landlord bills still unpaid were missing — 14,425 + 2,000 + 575 = 17,000).
-        unpaidBills: fromHalalas(cm.unpaidBills), opening: fromHalalas(cm.opening), expected: fromHalalas(cm.expected),
+        unpaidBills: fromHalalas(cm.unpaidBills), tenantCredits: fromHalalas(cm.tenantCredits), opening: fromHalalas(cm.opening), expected: fromHalalas(cm.expected),
         officeInTrust: fromHalalas(cm.officeInTrust), difference: fromHalalas(cm.trustBal - cm.expected), covered: cm.trustBal === cm.expected }
     : { applicable: false, notApplicable: cm.notApplicable };
   return { generatedAt: new Date().toISOString(), month: today.slice(0, 7), cards, trust };

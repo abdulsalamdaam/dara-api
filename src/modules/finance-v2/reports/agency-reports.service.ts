@@ -5,7 +5,7 @@ import { riyadhToday } from "../dates";
 import { isoDate } from "../audit";
 import { sqlOf, type Sql } from "../hooks/sql";
 import { installmentNature } from "../hooks/classify";
-import { clientMoneyPosition } from "../client-money";
+import { clientMoneyPosition, tenantCreditsByOwner } from "../client-money";
 import {
   collectedLines, commissionSettings, commissionVat, expectedCommission, landlordInfo, planLandlord, rateResolver,
 } from "../commission-run";
@@ -273,6 +273,14 @@ export class AgencyReportsService {
     for (const b of pos.bills) {
       rows.push({ type: "bill", ownerId: Number(b.owner_id), party: billOwners.get(Number(b.owner_id)) ?? null, place: b.number ?? null, contractId: null, account: "2111", amount: S(h(b.open)) });
     }
+    // Credited to tenants on rent already collected (off the landlord's 2121): held for them until refunded or applied.
+    if (pos.tenantCredits) {
+      const credits = await tenantCreditsByOwner(this.pool, scope, asOf);
+      const names = await namesOf(this.pool, scope, "owners", [...credits.keys()].filter((o): o is number => o != null));
+      for (const [o, v] of credits) {
+        rows.push({ type: "tenant_credit", ownerId: o, party: o != null ? names.get(o) ?? null : null, place: null, contractId: null, account: codes.get("landlord_payable") ?? "2121", amount: S(v) });
+      }
+    }
     if (pos.officeInTrust) rows.push({ type: "office", ownerId: null, party: null, place: null, contractId: null, account: null, amount: S(pos.officeInTrust) });
     if (pos.opening) rows.push({ type: "opening", ownerId: null, party: null, place: null, contractId: null, account: null, amount: S(pos.opening) });
 
@@ -285,7 +293,7 @@ export class AgencyReportsService {
       trustBalance: S(pos.trustBal),
       selectedBalance: selected ? selected.balance : null,
       parts: {
-        landlordDues: S(pos.lp), deposits: S(pos.dep), transit: S(-pos.transit), unpaidBills: S(pos.unpaidBills),
+        landlordDues: S(pos.lp), deposits: S(pos.dep), transit: S(-pos.transit), unpaidBills: S(pos.unpaidBills), tenantCredits: S(pos.tenantCredits),
         officeInTrust: S(pos.officeInTrust), opening: S(pos.opening), required: S(required),
       },
       counts: { landlords, contracts: contracts.size },

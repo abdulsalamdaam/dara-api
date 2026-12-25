@@ -110,7 +110,7 @@ describe("fv2 accountant review 30 Nov 2026: banks in/out, trust lines, landlord
     const b: any = await svc.banks(U);
     assert.equal(b.trust.applicable, true);
     const parts = toHalalas(b.trust.landlordsDue) + toHalalas(b.trust.deposits) + toHalalas(b.trust.unpaidBills) - toHalalas(b.trust.transit)
-      + toHalalas(b.trust.officeInTrust) + toHalalas(b.trust.opening);
+      + toHalalas(b.trust.officeInTrust) + toHalalas(b.trust.opening) + toHalalas(b.trust.tenantCredits);
     assert.equal(parts, toHalalas(b.trust.expected));
     assert.equal(toHalalas(b.trust.trustBalance) - toHalalas(b.trust.expected), toHalalas(b.trust.difference));
   });

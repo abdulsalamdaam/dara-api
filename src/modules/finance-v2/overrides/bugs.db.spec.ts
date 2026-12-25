@@ -468,11 +468,16 @@ describe("fv2 §9 bug decisions on the real legacy routes (real Postgres)", { sk
 
   it("E7: a standalone write-off clears the remaining of a charged installment; mark-as-paid stays refused", async () => {
     const r: any = await ctl(on).writeOffs(req(), { paymentIds: [fOn.p4], reason: "synthetic" });
-    assert.deepEqual(r.writeOffs.map((w: any) => [w.paymentId, w.amount]), [[fOn.p4, "3900.00"]]);
+    // 6,900 less 3,000 collected and less the 1,150 credit note the E1/E36 test above confirmed on its invoice: since
+    // accountant round 6 (14 Dec, note 14; control R23) a note is not written off a second time. It was 3,900 before.
+    assert.deepEqual(r.writeOffs.map((w: any) => [w.paymentId, w.amount]), [[fOn.p4, "2750.00"]]);
     assert.equal((await on.q(`select count(*)::int as n from audit_logs where owner_user_id = $1 and entity = $2 and entity_id = $3`, [U, "finance_v2_write_off", String(r.writeOffs[0].id)]))[0].n, 1, "audited");
     const again: any = await attempt(() => ctl(on).writeOffs(req(), { paymentIds: [fOn.p4], reason: "synthetic" }));
     assert.equal(again.status, 409, "nothing left to write off");
     await drain(on);
+    const left = await on.q(`select a.code, sum(l.debit - l.credit)::numeric(14,2)::text as b from journal_lines l join accounts a on a.id = l.account_id
+      where l.user_id = $1 and l.contract_id = $2 and a.code in ('1122','2122') group by 1 order by 1`, [U, fOn.c4]);
+    assert.deepEqual(left.map((x: any) => [x.code, x.b]), [["1122", "0.00"], ["2122", "0.00"]], "collected + credited + written off = the charge, exactly");
     const v2: any = await on.payments.list(user, { contractIds: String(fOn.c4), page: "1" });
     assert.equal(v2.stats.overdue, 0);
     const paid: any = await attempt(() => on.contracts.terminate(approver, String(fOn.c9), { mode: "paid" }));

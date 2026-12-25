@@ -3,6 +3,7 @@ import { fromHalalas, toHalalas } from "../money";
 import { loadSettings } from "../hooks/facts-loader";
 import type { Sql } from "../hooks/sql";
 import { expectedCommission } from "../commission-run";
+import { tenantCreditOrRefundSql } from "../rules";
 
 /**
  * Finding #2 of the accountant's test (5 Oct 2026): the landlord side of
@@ -62,12 +63,17 @@ export interface LandlordCharges {
   officeExpenses: Map<number, number>;
   /** ownerId → Σ credit − debit on 2121 of E11 (a tenant's deposit forfeited and kept for the landlord), reversals included. */
   forfeited: Map<number, number>;
+  /**
+   * ownerId → what tenants got back of his collected rent: credit notes on rent already collected (taken off 2121,
+   * rules/tenant-credit.ts) and tenant-credit refunds (E20). Neither is a collection, so the legacy report never saw them.
+   */
+  tenantCredits: Map<number, number>;
   names: Map<number, string>;
 }
 
 export async function landlordChargesV2(q: Sql, scope: number): Promise<LandlordCharges> {
   const s = await loadSettings(q, scope);
-  const out: LandlordCharges = { bills: new Map(), commission: new Map(), journals: new Map(), officeExpenses: new Map(), forfeited: new Map(), names: new Map() };
+  const out: LandlordCharges = { bills: new Map(), commission: new Map(), journals: new Map(), officeExpenses: new Map(), forfeited: new Map(), tenantCredits: new Map(), names: new Map() };
   if (s?.mode === "owner") return out;
   const bills = await q.rows(
     `select b.owner_id, o.name, sum(b.total)::text as amt
@@ -111,6 +117,20 @@ export async function landlordChargesV2(q: Sql, scope: number): Promise<Landlord
   for (const x of forf) {
     const v = num(x.amt);
     if (v !== 0) { out.forfeited.set(Number(x.owner_id), v); out.names.set(Number(x.owner_id), x.name ?? "—"); }
+  }
+  const root = "coalesce(o.payload->>'rule', e.payload->>'rule')";
+  const credits = await q.rows(
+    `select l.owner_id, ow.name, sum(l.debit - l.credit)::text as amt
+       from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+       left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
+       join accounts a on a.id = l.account_id and a.user_id = l.user_id
+       join owners ow on ow.id = l.owner_id and ow.user_id = l.user_id
+      where l.user_id = $1 and a.system_key = 'landlord_payable' and l.owner_id is not null
+        and ${tenantCreditOrRefundSql("l", root)} and not coalesce(ow.is_account_holder, false)
+      group by 1, 2`, [scope]);
+  for (const x of credits) {
+    const v = num(x.amt);
+    if (v !== 0) { out.tenantCredits.set(Number(x.owner_id), v); out.names.set(Number(x.owner_id), x.name ?? "—"); }
   }
   for (const [id, x] of await landlordJournalBalances(q, scope)) {
     out.journals.set(id, r2(x.amount));
@@ -157,13 +177,13 @@ export async function landlordDuesV2(q: Sql, scope: number, legacy: any): Promis
   const ch = await landlordChargesV2(q, scope);
   const statement: any[] = (legacy.landlordStatement ?? []).map((r: any) => {
     const office = r.ownerId != null ? (ch.officeExpenses.get(Number(r.ownerId)) ?? 0) : 0;
-    return { ...r, expenses: r2(Number(r.expenses ?? 0) - office), officeExpenses: office, vendorBills: 0, journals: 0, forfeitedDeposits: 0 };
+    return { ...r, expenses: r2(Number(r.expenses ?? 0) - office), officeExpenses: office, vendorBills: 0, journals: 0, forfeitedDeposits: 0, tenantCredits: 0 };
   });
   const byOwner = new Map<number, any>(statement.filter((r) => r.ownerId != null).map((r) => [Number(r.ownerId), r]));
   const ensure = (ownerId: number) => {
     let r = byOwner.get(ownerId);
     if (!r) {
-      r = { key: `o:${ownerId}`, ownerId, landlord: ch.names.get(ownerId) ?? "—", rentCollected: 0, commission: 0, maintenance: 0, expenses: 0, officeExpenses: 0, vendorBills: 0, journals: 0, forfeitedDeposits: 0, net: 0 };
+      r = { key: `o:${ownerId}`, ownerId, landlord: ch.names.get(ownerId) ?? "—", rentCollected: 0, commission: 0, maintenance: 0, expenses: 0, officeExpenses: 0, vendorBills: 0, journals: 0, forfeitedDeposits: 0, tenantCredits: 0, net: 0 };
       byOwner.set(ownerId, r);
       statement.push(r);
     }
@@ -173,7 +193,8 @@ export async function landlordDuesV2(q: Sql, scope: number, legacy: any): Promis
   for (const [o, amt] of ch.commission) { const r = ensure(o); r.commission = r2(r.commission + amt); }
   for (const [o, amt] of ch.journals) { const r = ensure(o); r.journals = r2(r.journals + amt); }
   for (const [o, amt] of ch.forfeited) { const r = ensure(o); r.forfeitedDeposits = r2(r.forfeitedDeposits + amt); }
-  for (const r of statement) r.net = r2(r.rentCollected - r.commission - r.maintenance - r.expenses - r.vendorBills + r.journals + r.forfeitedDeposits);
+  for (const [o, amt] of ch.tenantCredits) { const r = ensure(o); r.tenantCredits = r2(r.tenantCredits + amt); }
+  for (const r of statement) r.net = r2(r.rentCollected - r.commission - r.maintenance - r.expenses - r.vendorBills + r.journals + r.forfeitedDeposits - r.tenantCredits);
   statement.sort((a, b) => b.net - a.net);
 
   const paid = new Map<number, number>((await q.rows(

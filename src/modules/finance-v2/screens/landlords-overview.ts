@@ -65,6 +65,8 @@ export interface LandlordsOverview {
     landlordsDue: string;
     deposits: string;
     transit: string;
+    /** Credited to tenants on rent already collected, held until refunded or applied. */
+    tenantCredits: string;
     officeInTrust: string;
     /** trust balance − what it should hold (R16). 0 = «مغطّى». */
     difference: string;
@@ -165,10 +167,10 @@ export async function landlordsOverview(q: Sql, pool: Fv2Pool, scope: number, le
   const cm = applicable ? await clientMoneyPosition(pool, scope, today, mode) : null;
   const trust = cm && cm.applicable
     ? {
-      applicable: true, notApplicable: null, trustBalance: S(cm.trustBal), landlordsDue: S(cm.lp), deposits: S(cm.dep), transit: S(cm.transit),
+      applicable: true, notApplicable: null, trustBalance: S(cm.trustBal), landlordsDue: S(cm.lp), deposits: S(cm.dep), transit: S(cm.transit), tenantCredits: S(cm.tenantCredits),
       officeInTrust: S(cm.officeInTrust), difference: S(cm.trustBal - cm.expected), covered: cm.trustBal - cm.expected === 0,
     }
-    : { applicable: false, notApplicable: cm?.notApplicable ?? (applicable ? null : "owner_mode"), trustBalance: "0.00", landlordsDue: "0.00", deposits: "0.00", transit: "0.00", officeInTrust: "0.00", difference: "0.00", covered: false };
+    : { applicable: false, notApplicable: cm?.notApplicable ?? (applicable ? null : "owner_mode"), trustBalance: "0.00", landlordsDue: "0.00", deposits: "0.00", transit: "0.00", tenantCredits: "0.00", officeInTrust: "0.00", difference: "0.00", covered: false };
 
   return {
     generatedAt: new Date().toISOString(), mode, applicable, rows, totals,

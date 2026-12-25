@@ -136,7 +136,7 @@ export class FinanceHomeService {
       if (pos.applicable) {
         const difference = pos.trustBal - pos.expected;
         trust = {
-          balance: M(pos.trustBal), landlordsDue: M(pos.lp), deposits: M(pos.dep), transit: M(pos.transit), unpaidBills: M(pos.unpaidBills),
+          balance: M(pos.trustBal), landlordsDue: M(pos.lp), deposits: M(pos.dep), transit: M(pos.transit), unpaidBills: M(pos.unpaidBills), tenantCredits: M(pos.tenantCredits),
           officeInTrust: M(pos.officeInTrust), opening: M(pos.opening), expected: M(pos.expected), difference: M(difference),
           covered: difference >= 0, unexplained: pos.unexplained.length,
         };

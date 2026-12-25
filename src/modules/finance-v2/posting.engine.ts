@@ -3,7 +3,7 @@ import { FV2_POOL, withTx, type Fv2Client, type Fv2Pool } from "./db";
 import { JournalRepository, assertBalanced, type LineInput } from "./journal.repository";
 import { PeriodsService, type PeriodRow } from "./periods.service";
 import { fromHalalas, toHalalas } from "./money";
-import { CHARGE_STATE_RULES, runRule, SYS, RuleError, type OutboxPayload, type PostState, type RuleLine, type RuleOutput, type Effect } from "./rules";
+import { CHARGE_STATE_RULES, TENANT_CREDIT_RULES, comesOffCollected, creditedRent, runRule, SYS, RuleError, tenantCreditSql, type DocumentFacts, type TenantCreditState, type OutboxPayload, type PostState, type RuleLine, type RuleOutput, type Effect } from "./rules";
 
 export type Outcome = "posted" | "skipped" | "blocked" | "retry" | "failed" | "noop";
 
@@ -153,7 +153,7 @@ export class PostingEngine {
       if (blocker.rows[0]) return this.block(c, row.id, Number(blocker.rows[0].id));
     }
 
-    const state = await this.loadState(c, userId, pids);
+    const state = await this.loadState(c, userId, pids, payload);
     const out = runRule(payload, state);
     if (out.skip) {
       await c.query(
@@ -302,8 +302,10 @@ export class PostingEngine {
   }
 
   /** Ledger state the rules need, read inside the row's transaction (§5.3 step 2). */
-  async loadState(c: Fv2Client, userId: number, paymentIds: number[]): Promise<PostState> {
+  async loadState(c: Fv2Client, userId: number, paymentIds: number[], payload?: OutboxPayload): Promise<PostState> {
     const state: PostState = { charges: {}, vatBooked: {}, baseBooked: {}, unreleased: {}, writtenOff: [] };
+    const tenantCredit = await this.loadTenantCredit(c, userId, payload);
+    if (tenantCredit) state.tenantCredit = tenantCredit;
     if (!paymentIds.length) return state;
     const ch = await c.query(
       `select c.payment_id, c.generation, c.charged_by, c.document_id, c.amount::text as amount, c.vat_amount::text as vat, c.entry_id,
@@ -360,6 +362,60 @@ export class PostingEngine {
     );
     state.writtenOff = wo.rows.map((r: any) => Number(r.p)).filter((p: number) => paymentIds.includes(p));
     return state;
+  }
+
+  /** The contract's tenant credit on collected rent (rules/tenant-credit.ts), for the agent rules that move it. */
+  private async loadTenantCredit(c: Fv2Client, userId: number, payload?: OutboxPayload): Promise<TenantCreditState | null> {
+    const facts = payload?.facts;
+    const contractId = facts?.dims?.contractId;
+    if (!payload || facts?.treatment !== "agent" || !contractId || !(TENANT_CREDIT_RULES as readonly string[]).includes(payload.rule)) return null;
+    const own: DocumentFacts | null = payload.rule === "E06" && comesOffCollected(facts) ? facts : null;
+    const posted = await c.query(
+      `select e.payload->'facts' as facts from journal_entries e
+        where e.user_id = $1 and e.source_type = 'simple_invoice' and e.event = 'confirmed' and e.status = 'posted' and e.payload->>'rule' = 'E06'
+          and exists (select 1 from journal_lines l where l.entry_id = e.id and l.user_id = e.user_id and l.contract_id = $2)
+        order by e.id`,
+      [userId, contractId],
+    );
+    const notes = posted.rows.map((x: any) => x.facts as DocumentFacts).filter(comesOffCollected).map(creditedRent);
+    if (!notes.length && !own) return null;
+    const covered = [...new Set([...notes, ...(own ? [creditedRent(own)] : [])].flatMap((n) => n.coverage.map((x) => x.paymentId)))];
+    // Collected per installment as posted (reversals included), and the collections of before the go-live, which are
+    // in the opening balances and have no entry of their own.
+    const col = await c.query(
+      `select payment_id, sum(amt)::text as amt from (
+         select l.payment_id, l.credit - l.debit as amt
+           from journal_lines l join accounts a on a.id = l.account_id and a.user_id = l.user_id
+           join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+           left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
+          where l.user_id = $1 and l.payment_id = any($2::int[]) and a.system_key = $3
+            and coalesce(o.payload->>'rule', e.payload->>'rule') in ('E03','E04','E12B')
+         union all
+         select pc.payment_id, pc.amount
+           from payment_collections pc join finance_settings s on s.account_user_id = pc.user_id
+          where pc.user_id = $1 and pc.payment_id = any($2::int[]) and pc.collected_date < s.ledger_go_live_date
+            and not exists (select 1 from journal_entries e where e.user_id = pc.user_id and e.source_type = 'payment_collection' and e.source_id = pc.id)
+       ) x group by 1`,
+      [userId, covered, SYS.arAgency],
+    );
+    // A voided refund or application counts for nothing, whether or not its reversal is posted yet: the backfill posts the
+    // reversal after the day's other actions, and must release the same amounts as live posting did.
+    const root = `coalesce(o.payload->>'rule', e.payload->>'rule')`;
+    const [b] = (await c.query(
+      `select coalesce(sum(l.debit - l.credit), 0)::text as booked,
+              coalesce(sum(l.credit - l.debit) filter (where ${root} in ('E20','E21')), 0)::text as released
+         from journal_lines l join accounts a on a.id = l.account_id and a.user_id = l.user_id
+         join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+         left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
+        where l.user_id = $1 and l.contract_id = $2 and a.system_key = $3 and ${tenantCreditSql("l", root)}
+          and not exists (select 1 from tenant_credit_actions t where t.user_id = e.user_id and t.status = 'void'
+                           and coalesce(o.source_type, e.source_type) = 'tenant_credit_action' and t.id = coalesce(o.source_id, e.source_id))`,
+      [userId, contractId, SYS.lp],
+    )).rows;
+    return {
+      notes, booked: toHalalas(b.booked), released: toHalalas(b.released),
+      collected: Object.fromEntries(col.rows.map((x: any) => [Number(x.payment_id), toHalalas(x.amt)])),
+    };
   }
 
   /** Account refs → chart ids; bank refs → the cash/bank GL account and `bank_account_id` (§3). */

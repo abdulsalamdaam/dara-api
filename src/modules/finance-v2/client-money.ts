@@ -1,5 +1,5 @@
 import type { Fv2Client, Fv2Pool } from "./db";
-import { resolveTreatment } from "./rules";
+import { resolveTreatment, tenantCreditSql } from "./rules";
 import { h } from "./reports/common";
 
 /**
@@ -13,6 +13,8 @@ import { h } from "./reports/common";
  *
  * The math is R16's (see its comment for the accountant rounds behind each line): the trust bank balance against
  *   2121 landlord payable + 2141 deposits held − agent cash in transit + landlord bills still unpaid   (client money)
+ *   + tenants' credits: what credit notes took off 2121 on rent already collected (rules/tenant-credit.ts). The money is
+ *     still in trust, now owed to the tenant: it lowers the landlord's payable and is no entry's difference.
  * + office money left in trust (commission, landlord expenses the office paid, deposits kept, less transfers out)
  * + the opening balance difference;
  * with every entry that moves trust and the client liabilities by different amounts listed as "unexplained" (client
@@ -65,6 +67,8 @@ export interface ClientMoneyPosition {
   officeMoney: number;
   officeOutsideTrust: number;
   unpaidBills: number;
+  /** Credited to tenants on rent already collected: off `lp`, still held until refunded or applied. */
+  tenantCredits: number;
   opening: number;
   clientMoney: number;
   officeInTrust: number;
@@ -79,7 +83,7 @@ type Q = Pick<Fv2Client, "query"> | Fv2Pool;
 
 const EMPTY = (why: string): ClientMoneyPosition => ({
   applicable: false, notApplicable: why, trustBal: 0, lp: 0, dep: 0, transit: 0, commission: 0, officePaid: 0, officeFromBills: 0, depositsToOffice: 0,
-  transfers: 0, officeMoney: 0, officeOutsideTrust: 0, unpaidBills: 0, opening: 0, clientMoney: 0, officeInTrust: 0, movedIntoTrust: 0, expected: 0,
+  transfers: 0, officeMoney: 0, officeOutsideTrust: 0, unpaidBills: 0, tenantCredits: 0, opening: 0, clientMoney: 0, officeInTrust: 0, movedIntoTrust: 0, expected: 0,
   unexplained: [], bills: [], byOwner: new Map(),
 });
 
@@ -102,7 +106,8 @@ export async function clientMoneyPosition(q: Q, scope: number, asOf: string, mod
     `select l.entry_id, e.entry_no, to_char(e.entry_date, 'YYYY-MM-DD') as d, e.origin, coalesce(e.payload->>'rule', o.payload->>'rule') as rule,
             coalesce(o.origin, e.origin) as root_origin, e.source_type, e.source_id, e.reversal_of is not null as is_reversal,
             coalesce(e.payload->'transfer'->>'ownerId', o.payload->'transfer'->>'ownerId') as t_owner,
-            a.system_key as sk, l.account_id, l.owner_id, (l.debit - l.credit)::text as dc
+            a.system_key as sk, l.account_id, l.owner_id, (l.debit - l.credit)::text as dc,
+            a.system_key = 'landlord_payable' and coalesce(${tenantCreditSql("l", "coalesce(o.payload->>'rule', e.payload->>'rule')")}, false) as tenant_credit
        from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
        join accounts a on a.id = l.account_id and a.user_id = l.user_id
        left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
@@ -125,7 +130,7 @@ export async function clientMoneyPosition(q: Q, scope: number, asOf: string, mod
   const officeBy = new Map<number | null, number>(), outsideBy = new Map<number | null, number>();
   // Per landlord balances (the guard's part): 2121, 2141 and agent transit on his lines; transfers into trust tagged with him.
   const lpBy = new Map<number | null, number>(), depBy = new Map<number | null, number>(), transitBy = new Map<number | null, number>(), taggedIn = new Map<number | null, number>();
-  let trustBal = 0, lp = 0, dep = 0, transit = 0;
+  let trustBal = 0, lp = 0, dep = 0, transit = 0, tenantCredits = 0;
   for (const x of lines) {
     const id = Number(x.entry_id);
     const tOwner = x.t_owner != null && /^\d+$/.test(String(x.t_owner)) ? Number(x.t_owner) : null;
@@ -133,6 +138,7 @@ export async function clientMoneyPosition(q: Q, scope: number, asOf: string, mod
     ents.set(id, e);
     const v = h(x.dc);
     if (trustAccts.includes(x.account_id)) { e.trust += v; trustBal += v; }
+    else if (x.tenant_credit === true) { tenantCredits += v; lp -= v; addTo(lpBy, ownerOf(x), -v); }
     else if (x.sk === "landlord_payable") { e.liab -= v; e.landlordLp -= v; lp -= v; addTo(e.byOwner, ownerOf(x), -v); addTo(lpBy, ownerOf(x), -v); }
     else if (x.sk === "deposits_held") { e.liab -= v; dep -= v; addTo(e.byOwner, ownerOf(x), -v); addTo(depBy, ownerOf(x), -v); }
     else if (x.sk === "cash_in_transit") { if (agent(x.owner_id)) { e.transit += v; transit += v; addTo(e.byOwner, ownerOf(x), -v); addTo(transitBy, ownerOf(x), v); } }
@@ -199,8 +205,8 @@ export async function clientMoneyPosition(q: Q, scope: number, asOf: string, mod
   const stillOutside = shortfall - movedIntoTrust;
   const officeOutsideTrust = Math.max(0, Math.min(officeMoney, stillOutside, attributable));
   // The client money held: the net credit balances of 2121 and 2141 (after commission, landlord expenses, payouts
-  // and refunds), less Ejar transit, plus landlord bills still to be paid from it.
-  const clientMoney = lp + dep - transit + unpaidBills;
+  // and refunds), less Ejar transit, plus landlord bills still to be paid from it and the credits owed to tenants.
+  const clientMoney = lp + dep - transit + unpaidBills + tenantCredits;
   // Office money is never negative in trust: more taken out of trust than the office earned is client money gone.
   const officeInTrust = Math.max(0, officeMoney - officeOutsideTrust);
   const expected = clientMoney + officeInTrust + opening;
@@ -255,8 +261,21 @@ export async function clientMoneyPosition(q: Q, scope: number, asOf: string, mod
   unexplained.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.entryId - b.entryId));
   return {
     applicable: true, notApplicable: null, trustBal, lp, dep, transit, commission, officePaid, officeFromBills, depositsToOffice, transfers, officeMoney,
-    officeOutsideTrust, unpaidBills, opening, clientMoney, officeInTrust, movedIntoTrust, expected, unexplained, bills, byOwner,
+    officeOutsideTrust, unpaidBills, tenantCredits, opening, clientMoney, officeInTrust, movedIntoTrust, expected, unexplained, bills, byOwner,
   };
+}
+
+/** The tenants' credits on rent already collected (off 2121, rules/tenant-credit.ts), per landlord, halalas. Zero rows dropped. */
+export async function tenantCreditsByOwner(q: Q, scope: number, asOf: string): Promise<Map<number | null, number>> {
+  const r = await q.query(
+    `select l.owner_id, sum(l.debit - l.credit)::text as amt
+       from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
+       left join journal_entries o on o.id = e.reversal_of and o.user_id = e.user_id
+       join accounts a on a.id = l.account_id and a.user_id = l.user_id
+      where l.user_id = $1 and l.entry_date <= $2::date and a.system_key = 'landlord_payable'
+        and ${tenantCreditSql("l", "coalesce(o.payload->>'rule', e.payload->>'rule')")}
+      group by 1`, [scope, asOf]);
+  return new Map(r.rows.map((x: any) => [x.owner_id == null ? null : Number(x.owner_id), h(x.amt)] as [number | null, number]).filter(([, v]) => v !== 0));
 }
 
 /** A landlord's position (zeros when he has no line). */

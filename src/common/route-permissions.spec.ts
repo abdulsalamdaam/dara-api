@@ -6,6 +6,7 @@ import { RequestMethod } from "@nestjs/common";
 import { JwtAuthGuard } from "./guards/jwt-auth.guard";
 import { TenantAuthGuard } from "./guards/tenant-auth.guard";
 import { SuperAdminGuard, AdminGuard } from "./guards/roles.guard";
+import { AssistantStaffGuard } from "../modules/assistant/assistant.controller";
 import {
   ANY_PERMISSIONS_META, FV2_OWNER_SCOPE_META, OWNER_TOKEN_META, PERMISSIONS_META, PermissionsGuard,
 } from "./permissions.decorator";
@@ -17,7 +18,10 @@ import { ALL_PERMISSIONS } from "./permissions";
  *
  *   - public (no JwtAuthGuard) AND listed in PUBLIC below;
  *   - a tenant-app route (TenantAuthGuard — tenant tokens, not portal users);
- *   - platform staff only (SuperAdminGuard / AdminGuard);
+ *   - platform staff only (SuperAdminGuard / AdminGuard, and AssistantStaffGuard
+ *     on /admin/assistant: super_admin plus the view-only admin_viewer, because
+ *     the assistant only reads and its POSTs write the caller's own chats — see
+ *     "the assistant's staff guard" below, which pins who gets in);
  *   - permission-gated: `@RequirePermissions` / `@RequireAnyPermission` with
  *     PermissionsGuard running AFTER JwtAuthGuard;
  *   - Finance v2 capability-gated (`@RequireCapability`, FinanceV2Guard);
@@ -175,8 +179,25 @@ describe("route inventory — every route says who may call it", () => {
 
   const name = (r: Route) => `${r.key}  (${r.controller}.${r.handler})`;
   const has = (r: Route, g: any) => r.guards.includes(g);
-  const isStaff = (r: Route) => has(r, SuperAdminGuard) || has(r, AdminGuard);
+  const isStaff = (r: Route) => has(r, SuperAdminGuard) || has(r, AdminGuard) || has(r, AssistantStaffGuard);
   const isFv2 = (r: Route) => r.guards.some((g) => g?.name === "FinanceV2Guard");
+
+  it("the assistant's staff guard admits only Dara's own staff, and guards only /admin/assistant", () => {
+    const allowed = (user: any) => {
+      try { return new AssistantStaffGuard().canActivate({ switchToHttp: () => ({ getRequest: () => ({ user }) }) } as any); } catch { return false; }
+    };
+    assert.equal(allowed({ id: 1, role: "super_admin" }), true);
+    assert.equal(allowed({ id: 1, role: "admin_viewer" }), true);
+    for (const role of ["admin", "landlord", "owner", "user", "company", "employee", "tenant", undefined]) assert.equal(allowed({ id: 1, role }), false, String(role));
+    for (const role of ["super_admin", "admin_viewer"]) {
+      assert.equal(allowed({ id: 1, role, ownerUserId: 2 }), false, "an employee login");
+      assert.equal(allowed({ id: 1, role, ownerScopeId: 3 }), false, "a landlord-app token");
+    }
+    assert.equal(allowed(undefined), false);
+    const guarded = routes.filter((r) => has(r, AssistantStaffGuard));
+    assert.ok(guarded.length > 0);
+    assert.deepEqual(guarded.filter((r) => !r.key.split(" ")[1]!.startsWith("/admin/assistant") || r.guards.indexOf(JwtAuthGuard) > r.guards.indexOf(AssistantStaffGuard)).map(name), []);
+  });
 
   it("found the app's routes", () => {
     assert.ok(routes.length > 300, `only ${routes.length} routes found — the walk is broken`);

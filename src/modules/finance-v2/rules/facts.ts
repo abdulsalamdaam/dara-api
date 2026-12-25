@@ -36,10 +36,12 @@ export interface DocumentFacts extends Base {
   /** `defer_rent_straight_line` at enqueue (§4.1). */
   deferRent: boolean;
   /**
-   * E06, agent only (accountant round 6, 14 Dec, office 8): what was still uncollected on the covered installments
-   * when the note was confirmed (gross, after earlier notes). The rest of the note comes off money already collected,
-   * i.e. the landlord's payable 2121, not 2122. Absent on facts enqueued before → all on 2122, as before.
+   * E06, agent only (accountant round 6, 14 Dec, office 8): the part of the note beyond what is still uncollected comes
+   * off money already collected, i.e. the landlord's payable 2121 (tenant-credit.ts). Absent on facts enqueued
+   * before → all on 2122, as before.
    */
+  offCollected?: boolean;
+  /** The same marker on facts frozen 14–25 Dec 2026, with what was open then. Only its presence is read. */
   openBefore?: string | null;
 }
 

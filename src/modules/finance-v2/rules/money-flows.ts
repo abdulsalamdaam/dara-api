@@ -12,6 +12,7 @@ import type {
 } from "./facts";
 import { arOf, cr, dr, rateStr, sellerKeyOf, sys, signed } from "./lines";
 import { SYS } from "./system-keys";
+import { tenantCreditChange, tenantCreditRelease } from "./tenant-credit";
 import { RuleError, type BankRef, type Dims, type PostState, type RuleLine, type RuleOutput, type Treatment } from "./types";
 
 const out = (lines: RuleLine[], f: { date: string; warnings?: string[]; memo?: string | null }, extra: Partial<RuleOutput> = {}): RuleOutput =>
@@ -45,13 +46,19 @@ const depositBank = (b: BankRef | undefined): { bank: BankRef } => ({ bank: { ..
 
 // ─── Collections ────────────────────────────────────────────────────────────
 
+/** A collection on an installment a credit note covers changes how much of the note is money already collected (tenant-credit.ts). */
+function creditChange(f: CollectionFacts, s: PostState, x: number): RuleLine[] {
+  if (f.treatment !== "agent" || !f.paymentId) return [];
+  return tenantCreditChange(s, { collected: { paymentId: f.paymentId, amount: x } }, { ...f.dims, paymentId: null });
+}
+
 /** E03 (X > 0) / E04 (X < 0): Dr BANK / Cr AR, agent also Dr 2122 / Cr LP. */
-export function collection(f: CollectionFacts): RuleOutput {
+export function collection(f: CollectionFacts, s: PostState): RuleOutput {
   const x = toHalalas(f.amount);
   if (x === 0) return skip("zero_amount", f);
   const dims = { ...f.dims, paymentId: f.paymentId ?? f.dims.paymentId ?? null };
   const bank = signed(clientBank(f.bank, f.treatment), x, dims);
-  return out(tenantCash(f.treatment, x, bank, dims), f);
+  return out([...tenantCash(f.treatment, x, bank, dims), ...creditChange(f, s, x)], f);
 }
 
 /** E09 collection variant: a collection on a legacy deposit installment. + Dr BANK / Cr DEP; − the reverse. */
@@ -63,11 +70,11 @@ export function depositInstallmentCollection(f: CollectionFacts): RuleOutput {
 }
 
 /** E12b: deposit applied to arrears. Dr DEP / Cr AR (agent: plus Dr 2122 / Cr LP). */
-export function depositOffset(f: CollectionFacts): RuleOutput {
+export function depositOffset(f: CollectionFacts, s: PostState): RuleOutput {
   const x = toHalalas(f.amount);
   if (x <= 0) return skip("zero_amount", f);
   const dims = { ...f.dims, paymentId: f.paymentId ?? null };
-  return out(tenantCash(f.treatment, x, dr(sys(SYS.dep), x, dims), dims), f);
+  return out([...tenantCash(f.treatment, x, dr(sys(SYS.dep), x, dims), dims), ...creditChange(f, s, x)], f);
 }
 
 /** E16: commission document collected. Agent + cash: Dr BANK / Cr LP; deduction: skip. */
@@ -292,11 +299,16 @@ export function landlordPayout(f: MoneyFacts): RuleOutput {
   return out([...dr(sys(f.treatment === "agent" ? SYS.lp : SYS.drawings), x, f.dims), ...cr(clientBank(f.bank, f.treatment), x, f.dims)], f);
 }
 
-/** E20: tenant credit refunded. Dr AR / Cr BANK (agent: plus Dr LP / Cr 2122). */
-export function creditRefund(f: MoneyFacts): RuleOutput {
+/**
+ * E20: tenant credit refunded. Dr AR / Cr BANK (agent: plus Dr LP / Cr 2122). A credit note's part of it already came
+ * off the landlord's payable, so it is released: he is not charged twice.
+ */
+export function creditRefund(f: MoneyFacts, s: PostState): RuleOutput {
   const x = toHalalas(f.amount);
   if (x <= 0) return skip("zero_amount", f);
-  return out(tenantCash(f.treatment, -x, cr(clientBank(f.bank, f.treatment), x, f.dims), f.dims), f);
+  const lines = tenantCash(f.treatment, -x, cr(clientBank(f.bank, f.treatment), x, f.dims), f.dims);
+  if (f.treatment === "agent") lines.push(...tenantCreditRelease(s, x, f.dims));
+  return out(lines, f);
 }
 
 /**
@@ -307,9 +319,12 @@ export function creditRefund(f: MoneyFacts): RuleOutput {
  * Dr AR (source dims) / Cr AR (target dims); agent also Cr 2122 (source) /
  * Dr 2122 (target), keeping 1122 = −2122 per contract. (DESIGN §4.4 row E21
  * printed the sides the other way round, which would have doubled the credit.)
+ * Under agency, what a credit note took off the landlord's payable is his again once it pays another of the
+ * tenant's debts to him (Dr 2122 / Cr LP on the source), within the same contract too.
  */
-export function creditApply(f: CreditApplyFacts): RuleOutput {
-  if (f.sameContract && f.sameLandlord) return skip("allocation_only", f);
+export function creditApply(f: CreditApplyFacts, s: PostState): RuleOutput {
+  const release = f.treatment === "agent" ? tenantCreditRelease(s, Math.max(0, toHalalas(f.amount)), f.dims) : [];
+  if (f.sameContract && f.sameLandlord) return release.length ? out(release, f) : skip("allocation_only", f);
   if (f.treatment === "agent" && !f.sameLandlord) {
     throw new RuleError("CROSS_LANDLORD", "a tenant credit cannot move between landlords under agency", true);
   }
@@ -317,7 +332,7 @@ export function creditApply(f: CreditApplyFacts): RuleOutput {
   if (x <= 0) return skip("zero_amount", f);
   const ar = arOf(f.treatment);
   const lines = [...dr(ar, x, f.dims), ...cr(ar, x, f.targetDims)];
-  if (f.treatment === "agent") lines.push(...cr(sys(SYS.lpu), x, f.dims), ...dr(sys(SYS.lpu), x, f.targetDims));
+  if (f.treatment === "agent") lines.push(...cr(sys(SYS.lpu), x, f.dims), ...dr(sys(SYS.lpu), x, f.targetDims), ...release);
   return out(lines, f);
 }
 

@@ -36,13 +36,13 @@ type RuleFn = (facts: any, state: PostState) => RuleOutput;
 export const RULES: Record<RuleCode, RuleFn> = {
   E01: (f, s) => chargeDocument(f, s, "invoice", { replace: true }),
   E02: dueCharge,
-  E03: (f) => {
+  E03: (f, s) => {
     if (toHalalas(f.amount) < 0) throw new RuleError("BAD_FACTS", "E03 needs a positive amount (use E04)", true);
-    return collection(f);
+    return collection(f, s);
   },
-  E04: (f) => {
+  E04: (f, s) => {
     if (toHalalas(f.amount) > 0) throw new RuleError("BAD_FACTS", "E04 needs a negative amount (use E03)", true);
-    return collection(f);
+    return collection(f, s);
   },
   E05: chargeCancelled,
   E06: creditNote,
@@ -126,5 +126,6 @@ export function resolveTreatment(
 export * from "./types";
 export * from "./facts";
 export { SYS } from "./system-keys";
+export { TENANT_CREDIT_RULES, comesOffCollected, creditedRent, tenantCreditOrRefundSql, tenantCreditSql } from "./tenant-credit";
 export { classifyCollection } from "./money-flows";
 export { releaseAmount, daysBetween } from "./installments";

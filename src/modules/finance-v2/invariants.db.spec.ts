@@ -10,6 +10,9 @@ import { ChartService } from "./chart.service";
 import { PeriodsService } from "./periods.service";
 import { ReconciliationService } from "./reports/reconciliation.service";
 import { ArAgingService } from "./reports/aging.service";
+import { TenantCreditsService } from "./tier1/tenant-credits.service";
+import { clientMoneyPosition, ownerPosition } from "./client-money";
+import { landlordDuesV2 } from "./overrides/landlord-dues";
 import { legacyAccountingFor } from "./reports/legacy-accounting";
 import { openInstallments } from "./overrides/terminate";
 import { sqlOf } from "./hooks/sql";
@@ -39,7 +42,9 @@ import { withTx } from "./db";
  *   I3 no failed or stuck outbox rows; a second tick posts nothing (idempotent);
  *   I4 a backfill of the same history (ledger wiped, sources kept) reproduces
  *      the same balances per account and dimension, and I2 still holds;
- *   I5 a second backfill posts nothing.
+ *   I5 a second backfill posts nothing;
+ *   I8 what credit notes took off the landlord's 2121 is, per contract, exactly the credited rent already collected
+ *      (computed here from the source tables, not from the ledger), less what the tenant got back.
  *
  *   FV2_PROP_SEQUENCES (default 200) and FV2_PROP_SEED (default 20260927) pick
  *   the run; a failure names the seed of the sequence, which replays alone with
@@ -492,6 +497,9 @@ async function checkInvariants(env: LegacyEnv, backfill: BackfillService, rec: R
   // ── I2 ──
   await assertReconciled(rec, U, mode, "live", fail);
 
+  // ── I8 ──
+  await assertTenantCredits(env, U, "live", fail);
+
   // ── I4: backfill of the same history reproduces the balances ──
   const before = await balances(env, U);
   if (process.env.FV2_PROP_KEEP) {
@@ -518,6 +526,7 @@ async function checkInvariants(env: LegacyEnv, backfill: BackfillService, rec: R
   if (diff.length) fail(`I4 backfill balances differ from live (key live backfill):\n    ${diff.join("\n    ")}`);
   await assertBalanced(env, U, fail);
   await assertReconciled(rec, U, mode, "backfill", fail);
+  await assertTenantCredits(env, U, "backfill", fail);
   // ── I5 ──
   const second = await backfill.run({ userId: U, actorUserId: U, mode: "full", dryRun: false, today: TODAY });
   if (second.events.new !== 0 || second.entries.count !== 0) fail(`I5 second backfill posted ${second.events.new} events / ${second.entries.count} entries`);
@@ -560,6 +569,38 @@ async function assertBalanced(env: LegacyEnv, U: number, fail: (m: string) => ne
   if (tb.d !== tb.c) fail(`I1 trial balance ${tb.d} ≠ ${tb.c}`);
   const unbalanced = await env.q(`select entry_id from journal_lines where user_id = $1 group by entry_id having sum(debit) <> sum(credit) limit 3`, [U]);
   if (unbalanced.length) fail(`I1 unbalanced entries ${JSON.stringify(unbalanced)}`);
+}
+
+/** I8 (see the header). Agent contracts only; every invoice these scenarios credit covers one installment. */
+async function assertTenantCredits(env: LegacyEnv, U: number, phase: string, fail: (m: string) => never) {
+  const [st] = await env.q(`select accounting_mode as mode from finance_settings where account_user_id = $1`, [U]);
+  const want = new Map<number, number>();
+  if (st.mode === "manager") for (const r of await env.q(
+    `with n as (
+       select coalesce(i.payment_id, (i.payment_ids->>0)::int) as pid, sum(c.total) as credited
+         from simple_invoices c join simple_invoices i on i.user_id = c.user_id and i.number = c.billing_reference and i.type = 'invoice' and i.deleted_at is null
+        where c.user_id = $1 and c.type = 'credit' and c.status = 'confirmed' and c.deleted_at is null and coalesce(i.kind, 'invoice') = 'invoice'
+        group by 1)
+     select p.contract_id::int as cid,
+            sum(greatest(0, n.credited - greatest(0, p.amount - coalesce((select sum(pc.amount) from payment_collections pc where pc.payment_id = p.id), 0))))::text as amt
+       from n join payments p on p.id = n.pid
+       -- Ending a contract empties contract_units; its frozen landlord is in finance_contract_dims.
+       join owners o on not o.is_account_holder and o.id = coalesce(
+         (select fd.owner_id from finance_contract_dims fd where fd.contract_id = p.contract_id),
+         (select pr.owner_id from contract_units cu join units u on u.id = cu.unit_id join properties pr on pr.id = u.property_id where cu.contract_id = p.contract_id limit 1))
+      group by 1`, [U])) want.set(r.cid, h(r.amt));
+  for (const r of await env.q(`select contract_id::int as cid, sum(amount)::text as amt from tenant_credit_actions where user_id = $1 and status <> 'void' group by 1`, [U])) {
+    if (want.has(r.cid)) want.set(r.cid, Math.max(0, want.get(r.cid)! - h(r.amt)));
+  }
+  const got = new Map<number, number>((await env.q(
+    `select l.contract_id::int as cid, sum(l.debit - l.credit)::text as amt
+       from journal_lines l join accounts a on a.id = l.account_id
+       join journal_entries e on e.id = l.entry_id left join journal_entries o on o.id = e.reversal_of
+      where l.user_id = $1 and a.system_key = 'landlord_payable' and l.doc_class = 'credit' and coalesce(o.payload->>'rule', e.payload->>'rule') <> 'E36'
+      group by 1`, [U])).map((r: any) => [r.cid, h(r.amt)]));
+  for (const cid of new Set([...want.keys(), ...got.keys()])) {
+    if ((want.get(cid) ?? 0) !== (got.get(cid) ?? 0)) fail(`I8 (${phase}) contract ${cid}: 2121 carries ${sar(got.get(cid) ?? 0)} of tenant credit, the documents say ${sar(want.get(cid) ?? 0)}`);
+  }
 }
 
 /**
@@ -786,6 +827,74 @@ describe("finance v2 invariants — regressions found by the property run (real 
       `select count(*)::int as n from journal_lines l join accounts a on a.id = l.account_id where l.user_id = $1 and a.code in ('1122','2121','2122')`, [U]);
     assert.equal(agent.n, 0, "never agent money");
     await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-h"), null);
+  });
+
+  /** Manager mode with client money in trust; one 1,000 installment of an agent's contract, invoiced (no VAT). */
+  const invoicedRent = async (U: number, start = monthStart(-3)) => {
+    const s = await setupAccount(env, U, "manager");
+    await new BankAccountsService(env.t.pool as any).create(U, U, { kind: "bank", nameAr: "حساب العملاء", nameEn: "Client trust", isTrust: true, isDefault: true });
+    await env.q(`update finance_settings set agency_collections_to_trust = true where account_user_id = $1`, [U]);
+    const c = await contract(U, s, s.unitA1, { startDate: start, endDate: addDays(plusMonths(start, 12), -1), monthlyRent: "1000", vatEnabled: false });
+    const [p1] = await rows(c.id);
+    const inv: any = await env.billing.create(user(U), { type: "invoice", paymentIds: [p1.id], issueDate: p1.due,
+      items: [{ description: "إيجار", quantity: 1, unitPrice: 1000, amount: 1000, vat: false }], total: 1000 });
+    await env.billing.approve(user(U), String(inv.id), { confirmations: { tenantNoVat: true } });
+    await settle(env, U);
+    const [i] = await env.q(`select number from simple_invoices where id = $1`, [inv.id]);
+    return {
+      s, c, p1,
+      collect: async (amount: string, date: string) => { await env.payments.addCollection(user(U), String(p1.id), { amount, collectedDate: date, method: "bank_transfer" }); await settle(env, U); },
+      credit: async (amount: number, date: string) => {
+        const n: any = await env.billing.create(user(U), { type: "credit", billingReference: i.number, issueDate: date,
+          items: [{ description: "خصم", quantity: 1, unitPrice: amount, amount, vat: false }], total: amount });
+        await env.billing.approve(user(U), String(n.id), {});
+        await settle(env, U);
+      },
+      /** What the landlord is owed (2121), the dues report's figure for him, and what trust holds for the tenant. */
+      position: async () => {
+        await settle(env, U);
+        const pos = await clientMoneyPosition(env.t.pool as any, U, TODAY);
+        const dues = await landlordDuesV2(sqlOf(env.t.pool as any), U, await legacyAccountingFor(env.db)(U));
+        return { landlord: sar(pos.lp), dues: Number(dues.landlordDues.find((d: any) => Number(d.ownerId) === s.agent)?.remaining ?? 0).toFixed(2),
+          tenant: sar(pos.tenantCredits), payable: sar(ownerPosition(pos, s.agent).payable), uncovered: sar(pos.trustBal - pos.expected) };
+      },
+    };
+  };
+  const at = (landlord: string, tenant: string) => ({ landlord, dues: landlord, tenant, payable: landlord, uncovered: "0.00" });
+
+  it("credit note, then the rent is collected (entered later, dated before the note): the landlord gets the rent less the note", async () => {
+    const U = 39009;
+    const x = await invoicedRent(U);
+    await x.credit(400, addDays(x.p1.due, 10));
+    assert.deepEqual(await x.position(), at("0.00", "0.00"), "nothing collected yet: the note only lowers what is owed");
+    await x.collect("500", addDays(x.p1.due, 3));
+    assert.deepEqual(await x.position(), at("500.00", "0.00"), "500 of the 600 still owed");
+    await x.collect("500", addDays(x.p1.due, 4));
+    assert.deepEqual(await x.position(), at("600.00", "400.00"), "1,000 came in, 400 of it is the tenant's");
+    await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-i"), null);
+  });
+
+  it("collected rent, then a credit note: refunding or applying the credit never charges the landlord a second time", async () => {
+    const U = 39010;
+    const x = await invoicedRent(U, addDays(LAST, -20)); // only the first installment is due, so the note leaves the tenant in credit
+    const credits = new TenantCreditsService(env.t.pool as any, env.emitter, new BankAccountsService(env.t.pool as any), new ArAgingService(env.t.pool as any));
+    await x.collect("1000", addDays(x.p1.due, 3));
+    await x.credit(400, addDays(x.p1.due, 10));
+    assert.deepEqual(await x.position(), at("600.00", "400.00"));
+    const pay = { tenantId: x.s.tenant, contractId: x.c.id, method: "bank_transfer" };
+    const first = await credits.refund(U, user(U), { ...pay, amount: "150" });
+    assert.deepEqual(await x.position(), at("600.00", "250.00"), "150 left trust; the landlord's 600 did not move");
+    await credits.void(U, user(U), Number(first.action.id));
+    assert.deepEqual(await x.position(), at("600.00", "400.00"), "the void gives the credit back");
+    // The same landlord's other contract with the tenant, one installment due.
+    const other = await contract(U, x.s, x.s.unitA2, { startDate: addDays(LAST, -20), endDate: addDays(plusMonths(addDays(LAST, -20), 12), -1), monthlyRent: "800", vatEnabled: false });
+    const [o1] = await rows(other.id);
+    await settle(env, U);
+    await credits.apply(U, user(U), { tenantId: x.s.tenant, contractId: x.c.id, targetPaymentId: o1.id, amount: "100" });
+    assert.deepEqual(await x.position(), at("700.00", "300.00"), "100 now pays his other rent: the landlord's again");
+    await credits.refund(U, user(U), { ...pay, amount: "300" });
+    assert.deepEqual(await x.position(), at("700.00", "0.00"));
+    await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-j"), null);
   });
 
   it("R1: an installment falling due today is not a receivable yet on either side (the recognizer charges it tomorrow)", async () => {

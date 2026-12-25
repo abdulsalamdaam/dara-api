@@ -4,9 +4,9 @@
  * does from the DB, runs the rule, performs reverse-and-replace, and applies
  * effects. Synthetic data only.
  */
-import { runRule, SYS, type OutboxPayload, type PostState, type RuleLine, type RuleOutput, type ActiveCharge } from "../rules";
+import { TENANT_CREDIT_RULES, comesOffCollected, creditedRent, runRule, SYS, type TenantCreditState, type OutboxPayload, type PostState, type RuleLine, type RuleOutput, type ActiveCharge } from "../rules";
 
-export interface MemEntry { key: string; date: string; lines: RuleLine[]; status: "posted" | "reversed"; reversalOf?: string }
+export interface MemEntry { key: string; date: string; lines: RuleLine[]; status: "posted" | "reversed"; reversalOf?: string; payload?: OutboxPayload }
 
 export function accKey(l: RuleLine): string {
   const a = l.account;
@@ -25,8 +25,28 @@ export class MemLedger {
     return [...this.entries.values()].flatMap((e) => e.lines);
   }
 
-  state(pids: number[]): PostState {
-    const s: PostState = { charges: {}, vatBooked: {}, baseBooked: {}, unreleased: {}, writtenOff: this.writtenOff.filter((p) => pids.includes(p)) };
+  /** As PostingEngine.loadTenantCredit. */
+  private tenantCredit(payload?: OutboxPayload): TenantCreditState | undefined {
+    const contractId = payload?.facts?.dims?.contractId;
+    if (!payload || payload.facts.treatment !== "agent" || !contractId || !(TENANT_CREDIT_RULES as readonly string[]).includes(payload.rule)) return undefined;
+    const st: TenantCreditState = { notes: [], collected: {}, booked: 0, released: 0 };
+    for (const e of this.entries.values()) {
+      const root = (e.reversalOf ? this.entries.get(e.reversalOf) : e)?.payload;
+      if (!root) continue;
+      if (root.rule === "E06" && !e.reversalOf && e.status === "posted" && root.facts.dims.contractId === contractId && comesOffCollected(root.facts)) st.notes.push(creditedRent(root.facts));
+      for (const l of e.lines) {
+        const p = l.dims.paymentId;
+        if (["E03", "E04", "E12B"].includes(root.rule) && accKey(l) === SYS.arAgency && p != null) st.collected[p] = (st.collected[p] ?? 0) + l.credit - l.debit;
+        if (accKey(l) !== SYS.lp || l.docClass !== "credit" || l.dims.contractId !== contractId || !(TENANT_CREDIT_RULES as readonly string[]).includes(root.rule)) continue;
+        st.booked += l.debit - l.credit;
+        if (root.rule === "E20" || root.rule === "E21") st.released += l.credit - l.debit;
+      }
+    }
+    return st;
+  }
+
+  state(pids: number[], payload?: OutboxPayload): PostState {
+    const s: PostState = { charges: {}, vatBooked: {}, baseBooked: {}, unreleased: {}, writtenOff: this.writtenOff.filter((p) => pids.includes(p)), tenantCredit: this.tenantCredit(payload) };
     for (const p of pids) {
       const active = (this.charges.get(p) ?? []).find((c) => !c.reversed);
       if (active) s.charges[p] = active;
@@ -47,7 +67,7 @@ export class MemLedger {
   post(key: string, payload: OutboxPayload): RuleOutput {
     if (this.entries.has(key)) throw new Error(`duplicate key ${key}`);
     const pids = payload.paymentIds ?? [];
-    const st = this.state(pids);
+    const st = this.state(pids, payload);
     const out = runRule(payload, st);
     this.outcomes.push({ key, out });
     if (out.skip) return out;
@@ -57,7 +77,7 @@ export class MemLedger {
       this.reverse(ck, out.date);
       for (const c of this.charges.get(p) ?? []) if (!c.reversed) c.reversed = true;
     }
-    this.entries.set(key, { key, date: out.date, lines: out.lines, status: "posted" });
+    this.entries.set(key, { key, date: out.date, lines: out.lines, status: "posted", payload });
     for (const e of out.effects) {
       if (e.kind === "charge") {
         const list = this.charges.get(e.paymentId) ?? [];

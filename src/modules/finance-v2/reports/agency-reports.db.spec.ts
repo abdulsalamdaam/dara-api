@@ -182,7 +182,7 @@ describe("finance v2 agency reports R1–R4 (real Postgres)", { skip: fv2DbSkip 
       assert.equal(r.applicable, true);
       assert.equal(toHalalas(r.trustBalance), -(await tbCredit("2026-11-25", "1114")));
       assert.equal(r.trustBalance, "9900.00");
-      assert.deepEqual(r.parts, { landlordDues: "6900.00", deposits: "3000.00", transit: "0.00", unpaidBills: "0.00", officeInTrust: "0.00", opening: "0.00", required: "9900.00" });
+      assert.deepEqual(r.parts, { landlordDues: "6900.00", deposits: "3000.00", transit: "0.00", unpaidBills: "0.00", tenantCredits: "0.00", officeInTrust: "0.00", opening: "0.00", required: "9900.00" });
       assert.equal(toHalalas(r.parts.landlordDues), await tbCredit("2026-11-25", "2121"));
       assert.equal(toHalalas(r.parts.deposits), await tbCredit("2026-11-25", "2141"));
       assert.deepEqual([r.difference, r.status, r.check.balanced], ["0.00", "covered", true]);

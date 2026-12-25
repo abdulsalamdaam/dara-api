@@ -95,7 +95,7 @@ async function payloadEffect(c: Fv2Client, scope: number, payload: OutboxPayload
   if (!payload || typeof payload !== "object" || !("rule" in payload) || !payload.rule) return out;
   try {
     const pids = ((payload as any).paymentIds ?? []).map(Number).filter((n: number) => Number.isInteger(n));
-    const state = await PREVIEW.loadState(c, scope, pids);
+    const state = await PREVIEW.loadState(c, scope, pids, payload);
     const r = runRule(payload, state);
     if (r.skip || !r.lines.length) return out;
     return linesEffect(c, scope, r.lines, trust);
@@ -245,7 +245,7 @@ async function rowLines(c: Fv2Client, scope: number, o: PendingRow): Promise<{ r
   if (!payload || typeof payload !== "object" || !payload.rule) return { rule: null, lines: [] };
   try {
     const pids = (payload.paymentIds ?? []).map(Number).filter((n: number) => Number.isInteger(n));
-    const state = await PREVIEW.loadState(c, scope, pids);
+    const state = await PREVIEW.loadState(c, scope, pids, payload);
     const r = runRule(payload, state);
     if (r.skip || !r.lines.length) return { rule: String(payload.rule), lines: [] };
     const { lines } = await PREVIEW.resolveLines(c, scope, r.lines);

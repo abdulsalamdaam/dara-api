@@ -6,7 +6,7 @@ import { fyStartOf } from "./core-math";
 import { CoreReportsService } from "./core-reports.service";
 import { BankRecService } from "../tier2/bank-rec.service";
 import { dueNotInvoicedSql } from "../due-uninvoiced";
-import { clientMoneyPosition } from "../client-money";
+import { clientMoneyPosition, tenantCreditsByOwner } from "../client-money";
 
 /**
  * The accountant's control checks that the reconciliation report (R1–R8) did
@@ -142,6 +142,10 @@ export class ExtraChecks {
     const ar = new Map<any, number>();
     const lpu = new Map<any, number>();
     for (const x of r.rows) (x.sk === "tenant_receivable_agency" ? ar : lpu).set(x.k, (x.sk === "tenant_receivable_agency" ? 1 : -1) * h(x.bal));
+    // A credit note on rent already collected comes off 2121 (rules/tenant-credit.ts), so 2122 carries that much more
+    // than 1122 until the tenant gets it back: the mirror is 1122 = 2122 less the tenants' credits.
+    const credits = await tenantCreditsByOwner(this.pool, scope, asOf);
+    for (const [k, v] of credits) lpu.set(k, (lpu.get(k) ?? 0) - v);
     if (mode === "owner" && !r.rowCount) {
       return { status: "not_applicable", ledger: null, subLedger: null, difference: null, rows: [], explanations: [], notes: ["owner_mode: no managed receivables"] };
     }
@@ -156,7 +160,9 @@ export class ExtraChecks {
     }
     return {
       status: rows.length ? "difference" : "ok", ledger: money(l), subLedger: money(s), difference: money(l - s), rows: rows.slice(0, LIST_LIMIT),
-      explanations: [], notes: ["every managed-rent entry moves 1122 and 2122 together, per landlord"],
+      explanations: [{ code: "tenant_credits_on_collected_rent", count: credits.size, amount: money([...credits.values()].reduce((t, v) => t + v, 0)),
+        items: [...credits].map(([ownerId, v]) => ({ ownerId, amount: money(v) })) }],
+      notes: ["every managed-rent entry moves 1122 and 2122 together, per landlord; 2122 is net of the tenants' credits taken off 2121"],
     };
   }
 
@@ -284,6 +290,7 @@ export class ExtraChecks {
    *   expenses the office paid from its own accounts, less the transfers between the trust account and the office's
    *   own accounts, the commission transfer E15T among them ("office money not yet transferred")
    * + landlord-charged supplier bills not yet paid ("landlord expenses not yet paid")
+   * + the tenants' credits: what credit notes took off 2121 on rent already collected, held until refunded or applied
    * − the part of that office money that never entered trust: while client money collected outside trust is not
    *   moved in yet, the office's share of it (commission, landlord expenses it recovers) stays outside with it, so
    *   the expected figure is the client money itself (2121 + 2141 net) plus only the office money left in trust.
@@ -311,7 +318,7 @@ export class ExtraChecks {
           code: "trust_components", count: 0, amount: null, items: [{
             landlordPayable: money(p.lp), depositsHeld: money(p.dep), cashInTransit: money(0 - p.transit), commissionDeducted: money(p.commission),
             landlordExpensesPaidByOffice: money(p.officePaid + p.officeFromBills), depositsKeptByOffice: money(p.depositsToOffice), transfersToOffice: money(p.transfers), officeMoneyNotTransferred: money(p.officeMoney),
-            officeMoneyOutsideTrust: money(-p.officeOutsideTrust), landlordBillsUnpaid: money(p.unpaidBills), openingBalanceDifference: money(p.opening), clientMoneyHeld: money(p.clientMoney),
+            officeMoneyOutsideTrust: money(-p.officeOutsideTrust), landlordBillsUnpaid: money(p.unpaidBills), tenantCredits: money(p.tenantCredits), openingBalanceDifference: money(p.opening), clientMoneyHeld: money(p.clientMoney),
           }],
         },
         { code: "unexplained_entries", count: unexplained.length, amount: money(p.unexplained.reduce((t, x) => t + x.difference, 0)) },

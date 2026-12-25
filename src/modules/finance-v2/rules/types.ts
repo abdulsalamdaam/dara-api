@@ -93,6 +93,20 @@ export interface PostState {
   urBooked?: Record<number, number>;
   /** Installments listed in a write-off. */
   writtenOff: number[];
+  /** The contract's tenant credit on collected rent (tenant-credit.ts); loaded for the agent rules that move it. */
+  tenantCredit?: TenantCreditState;
+}
+
+/** What tenant-credit.ts needs of one contract, halalas. */
+export interface TenantCreditState {
+  /** Posted credit notes that come off collected money: the installments covered and the gross credited. */
+  notes: Array<{ coverage: Array<{ paymentId: number; amount: number }>; gross: number }>;
+  /** Collected per covered installment, net of refunds. */
+  collected: Record<number, number>;
+  /** Tenant credit on 2121 now (debit − credit). */
+  booked: number;
+  /** Of what was booked, given back by refunds (E20) and applications (E21). */
+  released: number;
 }
 
 export const EMPTY_STATE: PostState = Object.freeze({ charges: {}, vatBooked: {}, baseBooked: {}, unreleased: {}, writtenOff: [] }) as PostState;

@@ -235,7 +235,7 @@ describe("finance v2 control checks and the close gate (real Postgres)", { skip:
       assert.deepEqual([r.status, r.ledger, r.subLedger, r.difference], ["ok", "2140.00", "2140.00", "0.00"]);
       assert.deepEqual(r.explanations[0].items[0], {
         landlordPayable: "700.00", depositsHeld: "1200.00", cashInTransit: "0.00", commissionDeducted: "100.00", landlordExpensesPaidByOffice: "0.00",
-        depositsKeptByOffice: "0.00", transfersToOffice: "-60.00", officeMoneyNotTransferred: "40.00", officeMoneyOutsideTrust: "0.00", landlordBillsUnpaid: "200.00",
+        depositsKeptByOffice: "0.00", transfersToOffice: "-60.00", officeMoneyNotTransferred: "40.00", officeMoneyOutsideTrust: "0.00", landlordBillsUnpaid: "200.00", tenantCredits: "0.00",
         openingBalanceDifference: "0.00", clientMoneyHeld: "2100.00",
       });
     });
