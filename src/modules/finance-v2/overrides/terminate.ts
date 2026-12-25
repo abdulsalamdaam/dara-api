@@ -303,11 +303,11 @@ async function refundedByTerminate(q: Sql, scope: number, paymentIds: number[], 
   return out;
 }
 
-export function writeOffEvent(id: number, amount: string, date: string, ctx: Awaited<ReturnType<typeof contractCtx>>, s: FinanceSettingsRow, paymentId: number | null): LedgerEvent {
+export function writeOffEvent(id: number, amount: string, date: string, ctx: Awaited<ReturnType<typeof contractCtx>>, s: FinanceSettingsRow, paymentId: number | null, memo?: string): LedgerEvent {
   const t = ctx ? { treatment: ctx.treatment, warnings: ctx.warnings } : { treatment: s.mode === "owner" ? "principal" as const : "agent" as const, warnings: ["landlord_unresolved"] };
   const facts: MoneyFacts = {
     date, treatment: t.treatment, dims: dimsOf(ctx, paymentId ? { paymentId } : {}), warnings: t.warnings,
-    amount, paymentIds: paymentId ? [paymentId] : undefined,
+    amount, paymentIds: paymentId ? [paymentId] : undefined, ...(memo ? { memo } : {}),
   };
   return { sourceType: "write_off", sourceId: id, event: "posted", occurredOn: date, payload: { rule: "E24", facts, paymentIds: paymentId ? [paymentId] : undefined } };
 }

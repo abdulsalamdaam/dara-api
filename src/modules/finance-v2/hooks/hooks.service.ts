@@ -22,6 +22,8 @@ import { approveV2Kind, ensureAgencyFeeDraft, guardCommissionApprove } from "../
 import { commissionZatcaDocV2 } from "../overrides/commission-approve";
 import { agencyFeeZatcaDocV2 } from "../overrides/agency-fee-approve";
 import { applyDispositions } from "../overrides/terminate";
+import { reverseWriteOffForNote } from "../overrides/write-off-reversal";
+import { auditRow } from "../audit";
 import { guardTerminateTrust } from "../overrides/terminate-trust";
 import { assertPayoutWithinDue } from "../overrides/landlord-dues";
 import { createPayoutV2, type PayoutV2Result } from "../overrides/landlord-payout";
@@ -749,6 +751,30 @@ export class FinanceV2Hooks {
       this.fail("commission", ctx.userId, err); // best-effort, like the legacy step: never blocks the approval
       return null;
     }
+  }
+
+  /**
+   * A credit note on written-off rent (overrides/write-off-reversal.ts): refused, or, when the body says
+   * `reverseWriteOff: true`, that much of the write-off is reversed and the note confirmed in one transaction.
+   * Runs before the legacy confirm, which then finds the note as it left it.
+   */
+  async creditNoteOnWrittenOff(ctx: HookCtx, note: any, body: any, user: any): Promise<void> {
+    if (!ctx.fv2 || note?.type !== "credit" || note?.kind === "commission") return;
+    const n = await withTx(this.pool, async (c) => {
+      const actorId = Number(user?.id ?? ctx.userId);
+      const res = await reverseWriteOffForNote(sqlOf(c as any), ctx.userId, {
+        id: Number(note.id), number: String(note.number), total: String(note.total), billingReference: note.billingReference ?? null, issueDate: note.issueDate ?? null,
+      }, { ask: body?.reverseWriteOff === true, canApprove: capabilities(user ?? {}).includes("approve"), actorId, today: today() });
+      if (!res.reversals.length) return 0;
+      const done = await c.query(
+        `update simple_invoices set status = 'confirmed', confirmed_at = now() where id = $1 and user_id = $2 and status <> 'confirmed' and deleted_at is null`,
+        [Number(note.id), ctx.userId]);
+      if (!done.rowCount) throw new ConflictException({ error: "FINANCE_V2_NOTE_CONFIRMED", message: "المستند معتمد مسبقاً · The document is already approved" });
+      for (const e of res.events) await this.emitter.emit({ fv2: true, userId: ctx.userId, tx: c as any }, e);
+      for (const id of res.reversals) await auditRow(c, ctx.userId, actorId, "finance_v2_write_off_reversal", id, `/simple-invoices/${note.id}/approve`);
+      return res.reversals.length;
+    });
+    if (n) this.emitter.kick(ctx.userId);
   }
 
   /** E36: after a credit note is approved under v2, the draft commission credit note (best-effort). */

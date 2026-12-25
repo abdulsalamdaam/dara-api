@@ -336,11 +336,15 @@ export function creditApply(f: CreditApplyFacts, s: PostState): RuleOutput {
   return out(lines, f);
 }
 
-/** E24: write-off. Principal: Dr 5330 / Cr AR; agent: Dr 2122 / Cr 1122 (the landlord bears it). */
+/**
+ * E24: write-off. Principal: Dr 5330 / Cr AR; agent: Dr 2122 / Cr 1122 (the landlord bears it).
+ * A negative amount is a part of one reversed for a credit note on the same rent (overrides/write-off-reversal.ts).
+ */
 export function writeOff(f: MoneyFacts): RuleOutput {
   const x = toHalalas(f.amount);
-  if (x <= 0) return skip("zero_amount", f);
+  if (x === 0) return skip("zero_amount", f);
   const debit = f.treatment === "agent" ? sys(SYS.lpu) : sys(SYS.badDebt);
+  if (x < 0) return out([...dr(arOf(f.treatment), -x, f.dims), ...cr(debit, -x, f.dims)], f);
   return out([...dr(debit, x, f.dims), ...cr(arOf(f.treatment), x, f.dims)], f);
 }
 

@@ -59,12 +59,14 @@ export async function creditActionEvents(q: Sql, userId: number, s: FinanceSetti
 
 export async function writeOffEvents(q: Sql, userId: number, s: FinanceSettingsRow, id: number): Promise<{ events: LedgerEvent[]; createdAt: string } | null> {
   const [w] = await q.rows(
-    `select id, contract_id, payment_ids, amount::text as amount, to_char(written_off_on,'YYYY-MM-DD') as on, created_at::text as created
+    `select id, contract_id, payment_ids, amount::text as amount, to_char(written_off_on,'YYYY-MM-DD') as on, created_at::text as created,
+            reverses_id, reason
        from finance_write_offs where id = $1 and user_id = $2`,
     [id, userId],
   );
   if (!w) return null;
   const ctx = w.contract_id ? await contractCtx(q, userId, s.mode, Number(w.contract_id)) : null;
   const pids: number[] = (w.payment_ids ?? []).map(Number);
-  return { events: [writeOffEvent(Number(w.id), fromHalalas(toHalalas(w.amount)), w.on, ctx, s, pids.length === 1 ? pids[0] : null)], createdAt: w.created };
+  // A partial reversal (negative) says why in its entry; the write-off itself keeps the entry it always had.
+  return { events: [writeOffEvent(Number(w.id), fromHalalas(toHalalas(w.amount)), w.on, ctx, s, pids.length === 1 ? pids[0] : null, w.reverses_id ? w.reason : undefined)], createdAt: w.created };
 }

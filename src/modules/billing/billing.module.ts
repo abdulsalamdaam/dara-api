@@ -1828,6 +1828,7 @@ class SimpleInvoicesController {
       // Reports tab, which nets confirmed notes against the invoice
       // (invoiced = Σ invoices − Σ credit + Σ debit). The note keeps its own
       // CRN-/DBN- number and references the original via billingReference.
+      await this.fv2h?.creditNoteOnWrittenOff({ fv2, userId: uid }, doc, body, user); // finance-v2: a credit note on written-off rent is refused, or reverses that much of the write-off (accountant 26 Dec)
       const [updated] = await this.db.update(simpleInvoicesTable).set({
         status: "confirmed", confirmedAt: new Date(),
       }).where(and(eq(simpleInvoicesTable.id, doc.id), eq(simpleInvoicesTable.userId, uid))).returning();

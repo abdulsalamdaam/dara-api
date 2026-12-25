@@ -43,6 +43,8 @@ export const MIGRATION_0094 = join(__dirname, "../../../../db/drizzle/0094_finan
 export const MIGRATION_0102 = join(__dirname, "../../../../db/drizzle/0102_finance_manual_journal_second_approval.sql");
 /** Journal bills: a supplier's opening balance from a journal line (0101). */
 export const MIGRATION_0101 = join(__dirname, "../../../../db/drizzle/0101_finance_v2_journal_bills.sql");
+/** Partial reversals of a write-off (0111). Idempotent. */
+export const MIGRATION_0111 = join(__dirname, "../../../../db/drizzle/0111_finance_write_off_reversals.sql");
 export const LEGACY_MIN = join(__dirname, "legacy-min.sql");
 /** Recurring billing columns on users / subscription_payments — newer than legacy-schema.sql. Idempotent. */
 export const MIGRATION_0097 = join(__dirname, "../../../../db/drizzle/0097_moyasar_tokenization.sql");
@@ -100,6 +102,7 @@ export async function withDb(opts: { legacy?: boolean | "full"; migrate?: boolea
     await apply(MIGRATION_0094);
     await apply(MIGRATION_0102);
     await apply(MIGRATION_0101);
+    await apply(MIGRATION_0111);
   }
   return {
     pool,

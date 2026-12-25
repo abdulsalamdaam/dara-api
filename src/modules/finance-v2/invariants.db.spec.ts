@@ -363,7 +363,8 @@ async function runSequence(env: LegacyEnv, backfill: BackfillService, rec: Recon
           type: "credit", billingReference: inv.number, issueDate: dateBetween(r, inv.issued, LAST),
           items: [{ description: "خصم", quantity: 1, unitPrice: net / 100, amount: net / 100, vat }], total: total / 100,
         }));
-        if (crn?.id) await act("approve_credit", `crn${crn.id}`, () => env.billing.approve(user, String(crn.id), {}));
+        // On written-off rent the note is refused (409) unless the write-off is reversed by that much; half of them ask for it.
+        if (crn?.id) await act("approve_credit", `crn${crn.id}`, () => env.billing.approve(user, String(crn.id), crn.id % 2 ? { reverseWriteOff: true } : {}));
         break;
       }
       case "commission_credit": {
@@ -842,7 +843,7 @@ describe("finance v2 invariants — regressions found by the property run (real 
     await settle(env, U);
     const [i] = await env.q(`select number from simple_invoices where id = $1`, [inv.id]);
     return {
-      s, c, p1,
+      s, c, p1, number: String(i.number),
       collect: async (amount: string, date: string) => { await env.payments.addCollection(user(U), String(p1.id), { amount, collectedDate: date, method: "bank_transfer" }); await settle(env, U); },
       credit: async (amount: number, date: string) => {
         const n: any = await env.billing.create(user(U), { type: "credit", billingReference: i.number, issueDate: date,
@@ -895,6 +896,68 @@ describe("finance v2 invariants — regressions found by the property run (real 
     await credits.refund(U, user(U), { ...pay, amount: "300" });
     assert.deepEqual(await x.position(), at("700.00", "0.00"));
     await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-j"), null);
+  });
+
+  const writeOffState = async (U: number, pid: number) => ({
+    rows: (await env.q(`select amount::text as a, reverses_id is not null as rev from finance_write_offs where user_id = $1 and $2 = any(payment_ids) order by id`, [U, pid])).map((r: any) => `${r.a}${r.rev ? "R" : ""}`),
+  });
+  const writeOffP1 = async (U: number, x: Awaited<ReturnType<typeof invoicedRent>>) => {
+    await env.contracts.terminate(user(U), String(x.c.id), { dispositions: await dispositions(U, x.c.id, { [x.p1.id]: { action: "write_off", reason: "synthetic" } }) });
+    await settle(env, U);
+  };
+  const draftNote = async (U: number, x: Awaited<ReturnType<typeof invoicedRent>>, amount: number) => (await env.billing.create(user(U), {
+    type: "credit", billingReference: x.number, issueDate: LAST, items: [{ description: "خصم", quantity: 1, unitPrice: amount, amount, vat: false }], total: amount })) as any;
+  const refusal = async (f: () => Promise<unknown>) => { try { await f(); } catch (e: any) { return { status: e.getStatus?.(), body: e.getResponse?.() }; } return assert.fail("not refused"); };
+
+  it("a credit note on written-off rent is refused; asked to, it reverses the write-off by the note only (accountant, 26 Dec)", async () => {
+    const U = 39011;
+    const x = await invoicedRent(U);
+    await writeOffP1(U, x);
+    const n = await draftNote(U, x, 400);
+    const no = await refusal(() => env.billing.approve(user(U), String(n.id), {}));
+    assert.equal(no.status, 409);
+    assert.deepEqual([no.body.error, no.body.writtenOff, no.body.reverse, no.body.writtenOffAfter, no.body.maxWithoutReversal],
+      ["FINANCE_V2_CREDIT_ON_WRITTEN_OFF", "1000.00", "400.00", "600.00", "0.00"]);
+    assert.equal((await env.q(`select status from simple_invoices where id = $1`, [n.id]))[0].status, "draft", "nothing was written");
+    const clerk = { ...user(U), permissions: PERMS.filter((p: string) => !/approve/.test(p)) };
+    assert.equal((await refusal(() => env.billing.approve(clerk, String(n.id), { reverseWriteOff: true }))).status, 403, "the approve permission, as for the write-off");
+    await env.billing.approve(user(U), String(n.id), { reverseWriteOff: true });
+    await settle(env, U);
+    assert.deepEqual((await writeOffState(U, x.p1.id)).rows, ["1000.00", "-400.00R"], "write-off 600, note 400");
+    assert.equal((await env.q(`select status from simple_invoices where id = $1`, [n.id]))[0].status, "confirmed");
+    // 600 of the write-off is left: a second note takes from it too, never more than the invoice.
+    const n2 = await draftNote(U, x, 600);
+    await env.billing.approve(user(U), String(n2.id), { reverseWriteOff: true });
+    await settle(env, U);
+    assert.deepEqual((await writeOffState(U, x.p1.id)).rows, ["1000.00", "-400.00R", "-600.00R"]);
+    await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-k"), null);
+  });
+
+  it("part collected, the rest written off: the note takes from the write-off first and leaves the tenant no credit", async () => {
+    const U = 39012;
+    const x = await invoicedRent(U);
+    await x.collect("600", addDays(x.p1.due, 3));
+    await writeOffP1(U, x);
+    const n = await draftNote(U, x, 300);
+    await env.billing.approve(user(U), String(n.id), { reverseWriteOff: true });
+    await settle(env, U);
+    assert.deepEqual((await writeOffState(U, x.p1.id)).rows, ["400.00", "-300.00R"]);
+    assert.deepEqual(await x.position(), at("600.00", "0.00"), "600 collected is still the landlord's");
+    const n2 = await draftNote(U, x, 200); // 100 left written off, then 100 off the money collected
+    await env.billing.approve(user(U), String(n2.id), { reverseWriteOff: true });
+    assert.deepEqual(await x.position(), at("500.00", "100.00"));
+    await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-l"), null);
+  });
+
+  it("a note before the write-off, and a note on rent never written off, are approved as before", async () => {
+    const U = 39013;
+    const x = await invoicedRent(U);
+    await x.credit(400, LAST);
+    await writeOffP1(U, x);
+    assert.deepEqual((await writeOffState(U, x.p1.id)).rows, ["600.00"]);
+    const n = await draftNote(U, x, 100);
+    assert.equal((await refusal(() => env.billing.approve(user(U), String(n.id), {}))).body.maxWithoutReversal, "0.00");
+    await checkInvariants(env, backfill, rec, U, "manager", () => settle(env, U), fail("R-m"), null);
   });
 
   it("R1: an installment falling due today is not a receivable yet on either side (the recognizer charges it tomorrow)", async () => {

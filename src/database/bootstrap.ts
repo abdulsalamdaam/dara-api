@@ -880,6 +880,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.warn(`ensure manual journal second approval failed: ${err?.message || err}`);
     }
+    // 0111: finance_write_offs — partial reversals (negative rows). The posting of every write-off reads the columns.
+    try {
+      const wor = findSqlFile(join("drizzle", "0111_finance_write_off_reversals.sql"));
+      if (wor) await client.query(readFileSync(wor, "utf8"));
+      else log.error("0111_finance_write_off_reversals.sql not found — write-offs cannot be posted or reversed");
+    } catch (err: any) {
+      log.error(`ensure write-off reversals failed: ${err?.message || err}`);
+    }
     // 0103: subscription_payments.gateway / gateway_ref / gateway_invoice_id (Dhamen trial).
     // Full-row selects of subscription_payments read the columns, so a failure here is an error.
     try {

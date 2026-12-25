@@ -459,7 +459,8 @@ export class ExtraChecks {
   async r23(scope: number, asOf: string): Promise<CheckBody> {
     const r = (await this.pool.query(
       `with wo as (select w.payment_ids[1] as pid, sum(w.amount) as amt, max(w.written_off_on) as on
-                     from finance_write_offs w where w.user_id = $1 and cardinality(w.payment_ids) = 1 and w.written_off_on <= $2::date group by 1)
+                     from finance_write_offs w where w.user_id = $1 and cardinality(w.payment_ids) = 1 and w.written_off_on <= $2::date group by 1
+                    having sum(w.amount) > 0)
        select p.id, p.contract_id, c.contract_number, t.name as tenant_name, to_char(p.due_date,'YYYY-MM-DD') as due, to_char(wo.on,'YYYY-MM-DD') as written_off_on,
               p.amount::text as amount, wo.amt::text as written_off,
               coalesce((select sum(pc.amount) from payment_collections pc where pc.payment_id = p.id and pc.user_id = p.user_id and pc.collected_date <= $2::date), 0)::text as collected,
