@@ -1488,11 +1488,13 @@ function maintenanceStatusLabel(value: string | null | undefined): string {
   return MAINTENANCE_STATUS_AR[v] || v;
 }
 
-/** Two app-store call-to-action buttons used in tenant-facing emails. */
+/** The two store badges used in tenant-facing emails (images: dara-web public/brand). The alt text stands in when a client blocks images. */
 function appButtons(): string {
-  return `<div style="margin:24px 0;text-align:center;">
-    <a href="${APP_IOS_URL}" style="display:inline-block;margin:4px 6px;background:#010f35;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:10px;font-size:14px;">App Store · آب ستور</a>
-    <a href="${APP_ANDROID_URL}" style="display:inline-block;margin:4px 6px;background:linear-gradient(135deg,#042698,#106cf8);color:#ffffff;text-decoration:none;font-weight:600;padding:12px 22px;border-radius:10px;font-size:14px;">Google Play · جوجل بلاي</a>
+  const badge = (href: string, img: string, alt: string) =>
+    `<a href="${href}" style="display:inline-block;margin:4px 6px;text-decoration:none;color:#010f35;font-weight:600;"><img src="${SITE_URL}/brand/${img}" alt="${alt}" width="150" height="44" style="display:block;border:0;"></a>`;
+  return `<div dir="ltr" style="margin:24px 0;text-align:center;">
+    ${badge(APP_IOS_URL, "badge-app-store.png", "App Store · آب ستور")}
+    ${badge(APP_ANDROID_URL, "badge-google-play.png", "Google Play · جوجل بلاي")}
   </div>`;
 }
 
