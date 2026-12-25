@@ -83,6 +83,8 @@ jobs:
           # finance-v2: the ledger DB specs share the throwaway service; each run
           # works in its own fv2_test_<rand> schema and drops it afterwards.
           FV2_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/news_test
+          # The invoice chain lock: advisory locks only, no tables.
+          CHAIN_LOCK_TEST_DATABASE_URL: postgres://postgres:ci@localhost:5432/news_test
         run: |
           set -euo pipefail
 
@@ -95,8 +97,8 @@ jobs:
           # Two numbers pin that down. Both may only move in the good direction;
           # if you make a suite runnable in CI, or add tests, update them in the
           # same commit.
-          BASELINE_SKIPPED=94   # may go DOWN
-          BASELINE_PASS=2401    # may go UP
+          BASELINE_SKIPPED=88   # may go DOWN
+          BASELINE_PASS=2527    # may go UP
 
           # tee, so the full run is in the log whichever way this goes. With
           # `set -o pipefail` a failing suite fails the step here, before any

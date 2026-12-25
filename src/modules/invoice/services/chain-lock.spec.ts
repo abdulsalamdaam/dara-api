@@ -10,13 +10,17 @@
  * Each test also states what it would look like WITHOUT the lock, because a
  * concurrency test that passes for the wrong reason is worse than none.
  *
- * Skipped when DATABASE_URL is unset.
+ * They need a live Postgres and nothing in it (advisory locks only, no tables),
+ * so CI runs them on its throwaway service through CHAIN_LOCK_TEST_DATABASE_URL
+ * (localhost only). Skipped when neither that nor DATABASE_URL is set.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { getPool } from "@dara/database";
 import { withSellerChainLock } from "./chain-lock";
 
+const TEST_URL = process.env.CHAIN_LOCK_TEST_DATABASE_URL ?? "";
+if (!process.env.DATABASE_URL && /^postgres(ql)?:\/\/([^@/]*@)?(localhost|127\.0\.0\.1)(:\d+)?\//.test(TEST_URL)) process.env.DATABASE_URL = TEST_URL;
 const HAS_DB = !!process.env.DATABASE_URL;
 after(async () => {
   if (HAS_DB) await getPool().end();
