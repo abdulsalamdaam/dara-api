@@ -34,11 +34,10 @@ const EMAIL_LOGO_URL =
   process.env.EMAIL_LOGO_URL || `${SITE_URL}/brand/dara-lockup-email.png`;
 
 /**
- * Tenant mobile-app download links. Default to the marketing site until the
- * store listings go live; override per-store via env when published.
+ * Tenant mobile-app download links: the live store listings, unless env says otherwise.
  */
-const APP_IOS_URL = process.env.APP_IOS_URL || SITE_URL;
-const APP_ANDROID_URL = process.env.APP_ANDROID_URL || SITE_URL;
+const APP_IOS_URL = process.env.APP_IOS_URL || "https://apps.apple.com/app/id6778570855";
+const APP_ANDROID_URL = process.env.APP_ANDROID_URL || "https://play.google.com/store/apps/details?id=sa.oqudk.tenant";
 
 /** Portal base URL — used to build email-verification links. */
 const APP_PUBLIC_URL = process.env.APP_PUBLIC_URL || `https://app.${SITE_DOMAIN}`;
@@ -432,7 +431,7 @@ export class EmailService {
       <h1 style="color:#010f35;margin:0 0 16px;font-size:22px;">${greetingAr(safeName)}،</h1>
       <p style="margin:0 0 12px;color:#334155;line-height:1.7;">هلا بك في <strong>دارا</strong>.</p>
       <p style="margin:0 0 12px;color:#334155;line-height:1.7;">تابع عقد إيجارك ومدفوعاتك، وقدّم طلبات الصيانة من تطبيق واحد يجمع كل ما تحتاجه.</p>
-      <p style="margin:16px 0 0;color:#334155;font-weight:700;">حمّل تطبيق دارا:</p>
+      <p style="margin:16px 0 0;color:#334155;font-weight:700;">حمّل تطبيق Dara | دارا:</p>
       ${appButtons()}
       <p style="margin:16px 0 0;color:#64748b;font-size:13px;">
         للمساعدة والدعم، تواصل معنا على: ${SUPPORT_EMAIL}
@@ -442,7 +441,7 @@ export class EmailService {
       to,
       subject: "هلا بك في دارا | عقدك ومدفوعاتك في مكان واحد",
       html,
-      text: `${greetingAr(name)}،\nهلا بك في دارا.\nتابع عقد إيجارك ومدفوعاتك، وقدّم طلبات الصيانة من تطبيق واحد يجمع كل ما تحتاجه.\n\nحمّل تطبيق دارا: iOS ${APP_IOS_URL} | Android ${APP_ANDROID_URL}\n\nللمساعدة والدعم، تواصل معنا على: ${SUPPORT_EMAIL}`,
+      text: `${greetingAr(name)}،\nهلا بك في دارا.\nتابع عقد إيجارك ومدفوعاتك، وقدّم طلبات الصيانة من تطبيق واحد يجمع كل ما تحتاجه.\n\nحمّل تطبيق Dara | دارا: iOS ${APP_IOS_URL} | Android ${APP_ANDROID_URL}\n\nللمساعدة والدعم، تواصل معنا على: ${SUPPORT_EMAIL}`,
     });
   }
 
@@ -457,14 +456,14 @@ export class EmailService {
       <h1 style="color:#010f35;margin:0 0 16px;font-size:22px;">${greetingAr(safeName)}،</h1>
       <h2 style="color:#010f35;margin:0 0 12px;font-size:18px;">متابعة إيجارك من تطبيق دارا أسهل لك</h2>
       <p style="margin:0 0 12px;color:#334155;line-height:1.7;">تابع عقدك ومدفوعاتك، وقدّم طلبات الصيانة بسهولة من جوالك، في أي وقت.</p>
-      <p style="margin:16px 0 0;color:#334155;font-weight:700;">حمّل تطبيق دارا:</p>
+      <p style="margin:16px 0 0;color:#334155;font-weight:700;">حمّل تطبيق Dara | دارا:</p>
       ${appButtons()}
     `);
     return this.send({
       to,
-      subject: "حمّل تطبيق دارا لمتابعة تفاصيل إيجارك بضغطة زر!",
+      subject: "حمّل تطبيق Dara | دارا لمتابعة تفاصيل إيجارك بضغطة زر!",
       html,
-      text: `${greetingAr(name)}،\nمتابعة إيجارك من تطبيق دارا أسهل لك\nتابع عقدك ومدفوعاتك، وقدّم طلبات الصيانة بسهولة من جوالك، في أي وقت.\n\nحمّل تطبيق دارا: iOS ${APP_IOS_URL} | Android ${APP_ANDROID_URL}`,
+      text: `${greetingAr(name)}،\nمتابعة إيجارك من تطبيق دارا أسهل لك\nتابع عقدك ومدفوعاتك، وقدّم طلبات الصيانة بسهولة من جوالك، في أي وقت.\n\nحمّل تطبيق Dara | دارا: iOS ${APP_IOS_URL} | Android ${APP_ANDROID_URL}`,
     });
   }
 
