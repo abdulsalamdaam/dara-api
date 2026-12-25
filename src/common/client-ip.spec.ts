@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { clientIp, clientUserAgent, isCloudflareIp, MAX_USER_AGENT_CHARS } from "./client-ip";
@@ -58,6 +58,73 @@ describe("clientIp — who the caller is", () => {
     // default for a rate limit.
     assert.equal(clientIp(req({})), "unknown");
     assert.equal(clientIp(null), "unknown");
+  });
+});
+
+/**
+ * The portal's `/api/*` calls are proxied by our own web server, so Cloudflare
+ * names the server as the client. Before this, every portal login, consent and
+ * rate-limit bucket carried that one address.
+ */
+describe("clientIp — requests proxied by the web portal", () => {
+  const WEB = "192.0.2.10";
+  const USER = "203.0.113.7";
+  const saved = process.env.WEB_PROXY_IPS;
+  beforeEach(() => { process.env.WEB_PROXY_IPS = WEB; });
+  afterEach(() => {
+    if (saved === undefined) delete process.env.WEB_PROXY_IPS;
+    else process.env.WEB_PROXY_IPS = saved;
+  });
+
+  it("uses the web's header when the caller is our own web server", () => {
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": USER,
+    })), USER);
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": "2001:db8::1",
+    })), "2001:db8::1");
+  });
+
+  it("ignores a forged header sent straight to the API", () => {
+    // Through Cloudflare: it names the real caller, who is not our web server.
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": "198.51.100.9", "x-dara-client-ip": USER,
+    })), "198.51.100.9");
+    // Around Cloudflare, also claiming to be the web server: the peer decides.
+    assert.equal(clientIp(req({
+      "x-real-ip": "198.51.100.9", "cf-connecting-ip": WEB, "x-dara-client-ip": USER,
+    })), "198.51.100.9");
+  });
+
+  it("ignores other forged headers that arrive through the web", () => {
+    // The middleware overwrites x-dara-client-ip; the rest pass through as typed.
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": USER,
+      "x-forwarded-for": "198.51.100.66", "true-client-ip": "198.51.100.66",
+    })), USER);
+  });
+
+  it("keeps the server's address when the header is missing or not an IP", () => {
+    // Server-side renders call us with no visitor behind them.
+    assert.equal(clientIp(req({ "x-real-ip": EDGE, "cf-connecting-ip": WEB })), WEB);
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": "'; drop table users; --",
+    })), WEB);
+  });
+
+  it("trusts nobody when WEB_PROXY_IPS is unset or blank", () => {
+    const r = req({ "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": USER });
+    delete process.env.WEB_PROXY_IPS;
+    assert.equal(clientIp(r), WEB);
+    process.env.WEB_PROXY_IPS = " , ";
+    assert.equal(clientIp(r), WEB);
+  });
+
+  it("accepts several addresses", () => {
+    process.env.WEB_PROXY_IPS = `198.51.100.1, ${WEB}`;
+    assert.equal(clientIp(req({
+      "x-real-ip": EDGE, "cf-connecting-ip": WEB, "x-dara-client-ip": USER,
+    })), USER);
   });
 });
 

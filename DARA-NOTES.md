@@ -96,6 +96,19 @@ with default env writes to the live database. Override `DATABASE_URL` *and*
 file — a parse error mid-file silently leaves the old values and the app
 happily connects to production.
 
+**Who the visitor is (client IP).** The portal's `/api/*` is a Next rewrite that
+calls the API through Cloudflare, so Cloudflare names OUR server as the client.
+`dara-web`'s middleware copies the visitor's address into `x-dara-client-ip`
+(always overwriting what was sent) and the API believes it only when the caller
+is one of `WEB_PROXY_IPS` (runtime env on the API app; unset = every portal user
+is logged and rate-limited as the server). Set on staging; **production needs it
+set when this is promoted, API first, then web.** If the server's public address
+changes, change the variable. The matcher must stay case-insensitive for `/api`
+(the rewrite is), and `middlewareClientMaxBodySize` must stay above the API's
+25 MB file limit, or Next silently cuts uploads at 10 MB. An internal API URL
+(container to container) was considered and rejected: Docker DNS would send
+requests to a new API container before it is healthy on every deploy.
+
 ---
 
 ## 2. Ejar (NHC) integration — verified behaviour

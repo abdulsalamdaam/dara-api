@@ -26,6 +26,13 @@ import { BlockList, isIP } from "node:net";
  *     request sent straight to the origin IP could name a fresh address on
  *     every attempt and get a fresh OTP / login rate-limit bucket each time.
  *
+ *  4. If the client worked out above is **our own web server** (`WEB_PROXY_IPS`),
+ *     the request came through the portal's `/api/*` rewrite, and Cloudflare
+ *     named the server, not the person. Only then is `x-dara-client-ip` read:
+ *     `dara-web`'s middleware sets it from the `cf-connecting-ip` IT received
+ *     and always overwrites what the browser sent. Sent straight to the API the
+ *     header is ignored, because Cloudflare then names the real caller.
+ *
  * The server firewall now only lets Cloudflare reach 80/443 (ufw
  * `after.rules`, DOCKER-USER), so in production case 3 should not happen at
  * all; this is the second lock in case that rule is ever lost.
@@ -119,6 +126,20 @@ export function isCloudflareIp(ip: string): boolean {
   return cloudflare.check(ip, family === 6 ? "ipv6" : "ipv4");
 }
 
+/** Set by dara-web's middleware (`src/lib/client-ip-header.ts`); keep the two names equal. */
+export const WEB_CLIENT_IP_HEADER = "x-dara-client-ip";
+
+/**
+ * The public addresses the web portal calls us from, comma separated. Read per
+ * call because `.env` may load after this module; unset means the header is
+ * never trusted, which is the behaviour from before it existed.
+ */
+function isWebProxyIp(ip: string): boolean {
+  const configured = process.env.WEB_PROXY_IPS;
+  if (!configured) return false;
+  return configured.split(",").some((entry) => normalizeIp(entry) === ip);
+}
+
 /**
  * The client's IP address, or the string `"unknown"` when nothing usable was
  * sent. `"unknown"` rather than null because both call sites that store it
@@ -132,10 +153,13 @@ export function clientIp(req: IpRequestLike | null | undefined): string {
     normalizeIp(headerValue(headers["x-real-ip"])) ??
     normalizeIp(req?.socket?.remoteAddress);
   if (!peer) return "unknown";
-  if (isCloudflareIp(peer)) {
-    return normalizeIp(headerValue(headers["cf-connecting-ip"])) ?? peer;
+  const client = isCloudflareIp(peer)
+    ? normalizeIp(headerValue(headers["cf-connecting-ip"])) ?? peer
+    : peer;
+  if (isWebProxyIp(client)) {
+    return normalizeIp(headerValue(headers[WEB_CLIENT_IP_HEADER])) ?? client;
   }
-  return peer;
+  return client;
 }
 
 /**
