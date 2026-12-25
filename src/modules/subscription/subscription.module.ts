@@ -26,6 +26,8 @@ import { sharedPriceLines, type SharedPriceLine, groupMemberIds, groupOfAccount,
 import { chargedVatRate } from "../../common/packages";
 import type { AccountGroup } from "@dara/database";
 import { bankTransferView } from "../../common/bank-transfer";
+import { addMonths, attachOffer, grantOffer, offerFor, offersFor, offerView } from "../campaign/promotions";
+import { requireLegal } from "../campaign/legal";
 
 const APP_PUBLIC_URL = (process.env.APP_PUBLIC_URL || "https://app.dara-sa.com").replace(/\/$/, "");
 
@@ -182,7 +184,9 @@ export async function activateFromPaidRow(
     isTrial: acct?.subscriptionIsTrial,
     paidAt: paid.paidAt ?? new Date(),
   });
-  const end = nextEndDate(cycle, start);
+  // The offer the payment was opened under adds its free months, once.
+  const bonusMonths = await grantOffer(db, row.id, row.userId);
+  const end = bonusMonths ? addMonths(nextEndDate(cycle, start), bonusMonths) : nextEndDate(cycle, start);
   await db.update(usersTable).set({
     packagePlan: row.plan,
     billingCycle: cycle,
@@ -265,6 +269,8 @@ export async function sharedGroupCharge(db: Drizzle, accountId: number, plan: st
 export async function resolvePaySelection(db: Drizzle, user: AuthUser, body: any): Promise<{
   ownerId: number; plan: string; cycle: BillingCycle; amount: number;
   shared: SharedGroupCharge | null;
+  /** The offer this payment is opened under (campaign/promotions.ts); tie it to the row with `attachOffer`. */
+  offer: Awaited<ReturnType<typeof offerFor>>;
 }> {
   if (user.ownerUserId) throw new BadRequestException("صلاحية الدفع لصاحب الحساب فقط");
   const ownerId = user.id;
@@ -309,12 +315,17 @@ export async function resolvePaySelection(db: Drizzle, user: AuthUser, body: any
   const amount = testPriceFor(ownerId) ?? (shared ? shared.charged : planPrice(plan, cycle));
   if (!amount || amount <= 0) throw new BadRequestException("تعذّر تحديد قيمة الاشتراك");
 
+  // The offer and the terms the customer pays under: refused until the current
+  // refund policy (and, with an offer, its terms) is accepted.
+  const offer = await offerFor(db, ownerId, plan, cycle);
+  await requireLegal(db, ownerId, offer ? ["purchase", "promo"] : ["purchase"], body?.acceptLegal, "purchase");
+
   // Record the chosen plan/cycle as the DESIRED selection only — do NOT touch
   // the live package yet. The pending payment row carries the choice, and the
   // webhook applies it once payment is actually confirmed. This stops a click
   // on "Pay" from upgrading/switching a user who never paid.
   await db.update(usersTable).set({ desiredPackagePlan: plan, desiredBillingCycle: cycle }).where(eq(usersTable.id, ownerId));
-  return { ownerId, plan, cycle, amount, shared };
+  return { ownerId, plan, cycle, amount, shared, offer };
 }
 
 @ApiTags("subscription")
@@ -363,6 +374,8 @@ export class SubscriptionController {
       // will actually be charged rather than a copy of the price list.
       prices: planPriceTable(),
       payable: payer ? false : isPayablePlan(owner?.packagePlan),
+      // Offers this account can use now; the checkout shows the one covering the chosen plan and cycle.
+      offers: payer ? [] : (await offersFor(this.db, ownerId)).map(offerView),
       moyasarConfigured: isMoyasarConfigured() && !dhamenOnly(),
       gateway: dhamenOnly() ? "dhamen" : "moyasar",
       // In-app checkout with a saved card (recurring-billing.service.ts). When
@@ -489,7 +502,7 @@ export class SubscriptionController {
   async pay(@CurrentUser() user: AuthUser, @Body() body: any) {
     // BILLING_GATEWAY=dhamen: Moyasar is off — the client must use /me/subscription/dhamen/checkout.
     if (dhamenOnly()) throw new BadRequestException({ code: "USE_DHAMEN", message: "الدفع يتم عبر ضامن" });
-    const { ownerId, plan, cycle, amount, shared } = await resolvePaySelection(this.db, user, body);
+    const { ownerId, plan, cycle, amount, shared, offer } = await resolvePaySelection(this.db, user, body);
 
     if (!isMoyasarConfigured()) {
       throw new BadRequestException("بوابة الدفع غير مُهيأة بعد. يرجى المحاولة لاحقاً.");
@@ -559,6 +572,7 @@ export class SubscriptionController {
     }
     if (reuse) {
       // Same plan/cycle and still payable → hand back the SAME link.
+      await attachOffer(this.db, reuse.id, ownerId, offer);
       return { paymentId: reuse.id, url: reuse.paymentUrl, invoiceId: reuse.moyasarInvoiceId, reused: true };
     }
 
@@ -569,6 +583,8 @@ export class SubscriptionController {
         ? `اشتراك باقة «${resolvePackage(plan).labelAr}» الموحدة — ${CYCLE_LABEL_AR[cycle]} — تشمل ${shared.extras + 1} حسابات مرتبطة`
         : null,
     }).returning();
+
+    await attachOffer(this.db, row!.id, ownerId, offer);
 
     const planLabel = resolvePackage(plan).labelAr;
     const invoice = await createMoyasarInvoice({

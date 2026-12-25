@@ -5,7 +5,7 @@ import { usersTable, companiesTable, subscriptionPaymentsTable } from "@dara/dat
 import type { Drizzle } from "../../database/database.module";
 import { PdfService } from "../invoice/services/pdf.service";
 import { EmailService } from "../email/email.service";
-import { resolvePackage, parseCycle, CYCLE_LABEL_AR, type BillingCycle } from "../../common/packages";
+import { resolvePackage, parseCycle, CYCLE_LABEL_AR, CYCLE_MONTHS, type BillingCycle } from "../../common/packages";
 import { daraSeller, isTaxInvoice, vatRateMatchesAmounts, SUBSCRIPTION_VAT_RATE } from "../../common/dara-seller";
 import { nextEndDate } from "../../common/subscription";
 import { AppLogService } from "../../common/logging/app-log.service";
@@ -68,6 +68,14 @@ export interface IssueInvoiceResult {
 /** `SUB-000042` — derived from the row id, so it is unique and stable. */
 export function subscriptionInvoiceNumber(paymentId: number): string {
   return `SUB-${String(paymentId).padStart(6, "0")}`;
+}
+
+/** " + 12 شهراً مجاناً" when the paid window is longer than its cycle (an offer's free months). */
+function freeMonthsLabel(row: Pick<PaymentRow, "periodStart" | "periodEnd">, cycle: BillingCycle): string {
+  if (!row.periodStart || !row.periodEnd) return "";
+  const s = new Date(row.periodStart), e = new Date(row.periodEnd);
+  const free = (e.getFullYear() - s.getFullYear()) * 12 + e.getMonth() - s.getMonth() - CYCLE_MONTHS[cycle];
+  return free > 0 ? ` (+ ${free} ${free > 10 ? "شهراً" : "أشهر"} مجاناً)` : "";
 }
 
 /** `YYYY/M/D`, the format the printed document uses. */
@@ -180,7 +188,7 @@ export class SubscriptionInvoiceService {
         // package, which names the accounts it covers. Any other row's stray
         // description is ignored.
         description: row.description && (row.kind === "addon" || row.description.includes("حسابات مرتبطة"))
-          ? row.description : `اشتراك باقة «${pkg.labelAr}» — ${cycleLabel}`,
+          ? row.description : `اشتراك باقة «${pkg.labelAr}» — ${cycleLabel}${freeMonthsLabel(row, cycle)}`,
         quantity: 1,
         unitPrice: subtotal,
         amount: subtotal,

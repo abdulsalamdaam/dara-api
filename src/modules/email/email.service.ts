@@ -1310,6 +1310,48 @@ export class EmailService {
     });
   }
 
+  /** A customer asked for a refund — same audience as a paid-payment notice. Never throws. */
+  async sendAdminRefundRequested(p: { id: number; accountId: number; name: string; kind: "subscription" | "points"; amount: number; reason: string }, to?: string[]): Promise<boolean> {
+    const recipients = to?.length ? normaliseRecipients(to) : await this.adminRegistrationRecipients();
+    if (!recipients.length) return false;
+    const amount = `${p.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} ر.س`;
+    const link = `${APP_PUBLIC_URL.replace(/\/$/, "")}/admin?tab=refunds`;
+    return this.send({
+      to: recipients,
+      subject: `طلب استرداد ${amount} — ${p.name}`,
+      html: layout(`
+        <h1 style="color:#010f35;margin:0 0 16px;font-size:20px;">طلب استرداد جديد</h1>
+        ${row("العميل", `${p.name} (حساب ${p.accountId})`)}
+        ${row("النوع", p.kind === "points" ? "رصيد نقاط" : "اشتراك")}
+        ${row("المبلغ", amount)}
+        ${row("السبب", p.reason)}
+        <div style="margin-top:24px;text-align:center;"><a href="${link}" style="display:inline-block;background:linear-gradient(135deg,#042698,#106cf8);color:#ffffff;text-decoration:none;font-weight:700;padding:12px 28px;border-radius:10px;font-size:14px;">مراجعة الطلب</a></div>`),
+      text: `طلب استرداد جديد: ${amount}\nالعميل: ${p.name} (حساب ${p.accountId})\nالسبب: ${p.reason}\n${link}`,
+      category: "admin_refund_requested",
+    });
+  }
+
+  /** A refund request was approved, paid back or rejected. */
+  async sendRefundUpdate(to: string, name: string, p: { status: string; amount: number; note?: string | null; reference?: string | null }): Promise<boolean> {
+    if (!to) return false;
+    const amount = `${p.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })} ر.س`;
+    const line = p.status === "refunded" ? `أعدنا مبلغ ${amount} إلى وسيلة الدفع التي استخدمتها. قد يحتاج ظهوره في حسابك إلى بضعة أيام عمل حسب البنك.`
+      : p.status === "approved" ? `وافقنا على طلب استرداد مبلغ ${amount}، وسنرسل لك رسالة عند إعادة المبلغ.`
+        : `راجعنا طلب استرداد مبلغ ${amount} ولم نتمكن من الموافقة عليه.`;
+    const extra = p.status === "refunded" && p.reference ? `رقم العملية: ${p.reference}` : p.status === "rejected" && p.note ? `السبب: ${p.note}` : "";
+    return this.send({
+      to,
+      subject: p.status === "refunded" ? "تمت إعادة المبلغ — دارا" : p.status === "approved" ? "تمت الموافقة على طلب الاسترداد — دارا" : "طلب الاسترداد — دارا",
+      html: layout(`
+        <h1 style="color:#010f35;margin:0 0 16px;font-size:20px;">${greetingAr(escapeHtml(name || ""))}،</h1>
+        <p style="margin:0 0 12px;color:#334155;line-height:1.7;">${escapeHtml(line)}</p>
+        ${extra ? `<p style="margin:0 0 12px;color:#334155;line-height:1.7;">${escapeHtml(extra)}</p>` : ""}
+        <p style="margin:24px 0 0;color:#64748b;font-size:13px;">لأي استفسار تواصل معنا على: ${SUPPORT_EMAIL}</p>`),
+      text: [`${greetingAr(name)}،`, line, extra, `للاستفسار: ${SUPPORT_EMAIL}`].filter(Boolean).join("\n"),
+      category: "refund_update",
+    });
+  }
+
   /** Notify a customer that the support team replied to their ticket. */
   async sendSupportReply(to: string, name: string, ticketId: number, message: string): Promise<boolean> {
     if (!to) return false;

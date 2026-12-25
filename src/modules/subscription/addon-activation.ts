@@ -5,6 +5,7 @@ import type { Drizzle } from "../../database/database.module";
 import { effectiveLimit, isLimitKey } from "../../common/limits";
 import { signalLimitAddonPaid } from "../limits/limits-signals";
 import type { SubscriptionInvoiceService } from "./subscription-invoice.service";
+import { creditPoints, POINTS_ADDON_KEY } from "../campaign/points";
 
 type SubscriptionPaymentRow = typeof subscriptionPaymentsTable.$inferSelect;
 
@@ -42,6 +43,13 @@ export async function activateAddonFromPaidRow(
   if (!claimed) return false;
 
   const now = new Date();
+  if (await activatePointsPurchase(db, row, now)) {
+    if (invoices) {
+      void invoices.issueAndEmail(db, row.id, { start: now, end: now });
+      void invoices.notifyAdminsPaid(db, row.id);
+    }
+    return true;
+  }
   let periodEnd: Date | null = null;
   let addonId: number | null = row.addonId ?? null;
   try {
@@ -89,5 +97,21 @@ export async function activateAddonFromPaidRow(
     void invoices.notifyAdminsPaid(db, row.id);
   }
   signalLimitAddonPaid(addonId);
+  return true;
+}
+
+/** A points purchase is paid as an add-on but credits the wallet instead of raising a limit. */
+async function activatePointsPurchase(db: Drizzle, row: SubscriptionPaymentRow, now: Date): Promise<boolean> {
+  if (row.addonId == null) return false;
+  const [addon] = await db.select().from(accountLimitAddonsTable)
+    .where(and(eq(accountLimitAddonsTable.id, row.addonId), eq(accountLimitAddonsTable.accountId, row.userId))).limit(1);
+  if (addon?.limitKey !== POINTS_ADDON_KEY) return false;
+  try {
+    await creditPoints(db, { userId: row.userId, points: addon.quantity, kind: "purchase", paymentId: row.id });
+    await db.update(accountLimitAddonsTable).set({ status: "active", startsAt: now, paymentId: row.id }).where(eq(accountLimitAddonsTable.id, addon.id));
+  } catch (err: any) {
+    // Paid either way: the add-on stays pending on a paid row, which support can see and credit.
+    log.error(`points payment ${row.id}: crediting ${addon.quantity} points to account ${row.userId} failed: ${err?.message || err}`);
+  }
   return true;
 }

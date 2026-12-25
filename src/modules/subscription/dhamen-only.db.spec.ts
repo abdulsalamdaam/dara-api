@@ -87,7 +87,7 @@ describe("BILLING_GATEWAY=dhamen (real Postgres)", { skip: fv2DbSkip }, () => {
     for (const [k, v] of Object.entries(ENV)) { env[k] = process.env[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     globalThis.fetch = fakeFetch as any;
     t = await withDb({ legacy: "full", migrate: false });
-    for (const f of ["0096_linked_accounts", "0097_moyasar_tokenization", "0098_linked_member_prices", "0099_bank_transfer", "0104_due_payment_email", "0103_subscription_gateway"]) {
+    for (const f of ["0096_linked_accounts", "0097_moyasar_tokenization", "0098_linked_member_prices", "0099_bank_transfer", "0104_due_payment_email", "0103_subscription_gateway", "0110_campaign_legal_points"]) {
       await t.apply(join(__dirname, `../../../db/drizzle/${f}.sql`));
     }
     const db = drizzle(t.pool, { schema }) as any;

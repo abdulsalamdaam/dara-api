@@ -1,4 +1,4 @@
-import { IsEmail, IsIn, IsOptional, IsString, Length, MinLength } from "class-validator";
+import { IsArray, IsEmail, IsIn, IsInt, IsOptional, IsString, Length, MinLength } from "class-validator";
 
 export class LoginDto {
   @IsEmail()
@@ -93,6 +93,12 @@ export class RegisterDto {
   @IsOptional()
   @IsIn(["monthly", "quarterly", "semiannual", "yearly"])
   desiredBillingCycle?: "monthly" | "quarterly" | "semiannual" | "yearly";
+
+  /** Ids of the legal document versions the registrant ticked (campaign/legal.ts). */
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  acceptLegal?: number[];
 }
 
 export class ForgotPasswordDto {

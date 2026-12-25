@@ -85,8 +85,8 @@ export class AuthController {
   // Registration is cheap but still rate-limited per IP.
   @Post("register")
   @Throttle({ default: { limit: 5, ttl: 3600_000 } })
-  register(@Body() body: RegisterDto) {
-    return this.auth.register(body);
+  register(@Body() body: RegisterDto, @Req() req: Request) {
+    return this.auth.register(body, clientCtx(req));
   }
 
   // Confirm an email-verification token (from the link in the email — legacy).

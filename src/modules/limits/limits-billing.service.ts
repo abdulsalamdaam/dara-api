@@ -12,6 +12,7 @@ import { activateFromPaidRow } from "../subscription/subscription.module";
 import type { SubscriptionInvoiceService } from "../subscription/subscription-invoice.service";
 import { AddonCatalogService } from "./addon-catalog.service";
 import type { AddonPaymentResult, LimitsBillingPort } from "./limits-billing.port";
+import { POINTS_ADDON_KEY } from "../campaign/points";
 
 const APP_PUBLIC_URL = (process.env.APP_PUBLIC_URL || "https://app.dara-sa.com").replace(/\/$/, "");
 
@@ -76,6 +77,7 @@ export const EJAR_ADDON_LABEL_EN = "Additional Ejar lookups";
 /** The invoice line for an add-on: "مستخدم إضافي × 2 — 3 أشهر". */
 export function addonDescription(addon: Pick<AccountLimitAddon, "limitKey" | "quantity" | "period">, item: CatalogEntry | null, months: number): string {
   const key = isLimitKey(addon.limitKey) ? addon.limitKey : null;
+  if (addon.limitKey === POINTS_ADDON_KEY) return `رصيد نقاط: ${addon.quantity} نقطة`;
   let label: string;
   // An Ejar pack never states its lookup count — the customer is not told
   // how many lookups the account has (admins see it on the add-on itself).

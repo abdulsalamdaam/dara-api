@@ -16,7 +16,8 @@ import { EjarLogService, type EjarLogFilter } from "./ejar.log.service";
 import { EjarPolicyService } from "./ejar.policy.service";
 import { computeEjarLocks, isLockEntity, type EjarLockEntity } from "./ejar.locks";
 import { DrizzleEjarLookupStore } from "./ejar.lookup.store";
-import { EJAR_LOOKUP_STORE, EjarLookupService } from "./ejar.lookup.service";
+import { EJAR_LOOKUP_STORE, EJAR_POINTS, EjarLookupService } from "./ejar.lookup.service";
+import { EjarPoints } from "../campaign/ejar-points";
 import { EJAR_IMPORT_RUNNER, EjarImportRunner, EjarImportService } from "./ejar.import.service";
 import { AdminEjarUsageController } from "./ejar.admin-usage.controller";
 
@@ -60,7 +61,9 @@ export class EjarController {
       // shows it read-only (null idNumber: the record must be completed first).
       this.lookups.partyCheck(accountId),
     ]);
-    return { ...budget, partyCheck };
+    // Allowance used up: what one more lookup costs in points, when that is on offer.
+    const points = budget.enabled && !budget.available ? await this.lookups.pointsOffer(accountId) : null;
+    return { ...budget, partyCheck, points };
   }
 
   /**
@@ -258,6 +261,7 @@ export class EjarController {
   providers: [
     EjarClientService, EjarLogService, EjarPolicyService,
     { provide: EJAR_LOOKUP_STORE, useClass: DrizzleEjarLookupStore },
+    { provide: EJAR_POINTS, useClass: EjarPoints },
     { provide: EJAR_IMPORT_RUNNER, useClass: EjarImportRunner },
     EjarLookupService, EjarImportService,
   ],

@@ -998,6 +998,15 @@ export async function ensureSchema(): Promise<void> {
       log.error(`ensure 0109 accounting permissions failed: ${err?.message || err}`);
     }
 
+    // Legal documents, promotions, refunds and points (0110).
+    try {
+      const campaign = findSqlFile(join("drizzle", "0110_campaign_legal_points.sql"));
+      if (campaign) await client.query(readFileSync(campaign, "utf8"));
+      else log.error("0110_campaign_legal_points.sql not found — checkout and sign-up need its tables");
+    } catch (err: any) {
+      log.error(`ensure 0110 campaign failed: ${err?.message || err}`);
+    }
+
     // Phase 2: seed data (only if users-table is empty and data.sql exists)
     const userCount = await client.query<{ count: string }>(
       `select count(*)::text as count from public.users`,

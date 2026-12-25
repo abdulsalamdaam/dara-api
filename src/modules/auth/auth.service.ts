@@ -23,6 +23,7 @@ import { registrationRequiresApproval } from "../../common/registration-policy";
 import { TrialSettingsService } from "../admin/trial-settings.service";
 import { signalFv2Entitlement } from "../finance-v2/auto-provision-signal";
 import { signalPlanChanged } from "../plan-transition/plan-transition-signal";
+import { assertLegalAccepted, recordConsents } from "../campaign/legal";
 
 const MAX_FAILED = 5;
 
@@ -640,7 +641,7 @@ export class AuthService {
    * row stays well-formed. If/when password login is re-enabled, users can
    * set a real password via a future "set password" flow.
    */
-  async register(input: { email: string; password?: string; name: string; phone?: string; company?: string; companyName?: string; commercialReg?: string; userType?: "individual" | "company"; desiredPackagePlan?: string; desiredBillingCycle?: string }) {
+  async register(input: { email: string; password?: string; name: string; phone?: string; company?: string; companyName?: string; commercialReg?: string; userType?: "individual" | "company"; desiredPackagePlan?: string; desiredBillingCycle?: string; acceptLegal?: number[] }, ctx: { ip?: string; ua?: string } = {}) {
     const { password, name, phone } = input;
     const email = normalizeEmail(input.email);
     const userType = input.userType === "company" ? "company" : "individual";
@@ -682,6 +683,9 @@ export class AuthService {
         message: "رقم السجل التجاري (10 أرقام) مطلوب لحسابات المنشآت",
       });
     }
+
+    // Nobody signs up without accepting the current terms and policies.
+    const legal = await assertLegalAccepted(this.db, null, ["signup"], input.acceptLegal);
 
     // One email, one account (common/user-email.ts): case-insensitive, and a
     // soft-deleted row still owns its address. 409 with `error: "EMAIL_TAKEN"`
@@ -749,6 +753,8 @@ export class AuthService {
       if (isEmailUniqueViolation(err)) throw emailTakenException();
       throw err;
     });
+
+    await recordConsents(this.db, user!.id, legal, { source: "signup", ip: ctx.ip ?? null, userAgent: ctx.ua ?? null });
 
     void this.email.sendVerifyOtp(user!.email, user!.name, otp.code, EMAIL_VERIFY_OTP_TTL_MIN, false);
 

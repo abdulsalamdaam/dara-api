@@ -47,6 +47,8 @@ function fakeDb(script: Record<string, Array<unknown[] | Error>> = {}) {
     return chain;
   };
   const db: any = {
+    /** Raw SQL (the legal documents a sign-up must accept): none published. */
+    execute: async () => ({ rows: [] }),
     select: (..._a: unknown[]) => start("select"),
     update: (t: unknown) => start("update", t),
     insert: (t: unknown) => start("insert", t),

@@ -1,5 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import {
   accountLimitAddonsTable, accountLimitEventsTable, accountLimitOverridesTable, subscriptionPaymentsTable, usersTable,
   type AccountLimitAddon, type LimitEventSource,
@@ -19,6 +19,7 @@ import {
 import type {
   AddonMode, AddonView, AdminLimitsView, CreateAddonInput, LimitEvent, LimitsActor, OverrideView,
 } from "./limits.types";
+import { POINTS_ADDON_KEY } from "../campaign/points";
 
 /** A transaction handle, typed as the db (every helper here takes either). */
 type Tx = Drizzle;
@@ -158,7 +159,7 @@ export class LimitsService {
       .select({ a: accountLimitAddonsTable, payAmount: subscriptionPaymentsTable.amount, payUrl: subscriptionPaymentsTable.paymentUrl, payStatus: subscriptionPaymentsTable.status })
       .from(accountLimitAddonsTable)
       .leftJoin(subscriptionPaymentsTable, eq(subscriptionPaymentsTable.id, accountLimitAddonsTable.paymentId))
-      .where(where)
+      .where(and(where, ne(accountLimitAddonsTable.limitKey, POINTS_ADDON_KEY)))
       .orderBy(desc(accountLimitAddonsTable.createdAt), desc(accountLimitAddonsTable.id));
     return rows.map(({ a, payAmount, payUrl, payStatus }) => toAddonView(a, { amount: payAmount, url: payUrl, status: payStatus }));
   }

@@ -21,6 +21,7 @@ import { AppLogService } from "../../common/logging/app-log.service";
 import { resolvePaySelection } from "./subscription.module";
 import { RecurringBillingModule } from "./recurring-billing.module";
 import { RecurringBillingService } from "./recurring-billing.service";
+import { attachOffer } from "../campaign/promotions";
 
 /**
  * Subscription payments through Dhamen (Elm) — staging trial, 28 Nov 2026.
@@ -77,7 +78,7 @@ export class DhamenBillingService {
 
   async startCheckout(user: AuthUser, body: any) {
     if (!dhamenEnabled(user.ownerUserId ?? user.id)) throw new BadRequestException({ code: "DHAMEN_DISABLED", message: "الدفع عبر ضامن غير مفعّل لهذا الحساب" });
-    const { ownerId, plan, cycle, amount, shared } = await resolvePaySelection(this.db, user, body);
+    const { ownerId, plan, cycle, amount, shared, offer } = await resolvePaySelection(this.db, user, body);
 
     // One open Dhamen checkout per account. An earlier one is settled if Dhamen
     // says it was paid after all, otherwise cancelled (here and at Dhamen).
@@ -102,6 +103,7 @@ export class DhamenBillingService {
         ? `اشتراك باقة «${planLabel}» الموحدة — ${CYCLE_LABEL_AR[cycle]} — تشمل ${shared.extras + 1} حسابات مرتبطة`
         : null,
     }).returning();
+    await attachOffer(this.db, row!.id, ownerId, offer);
     const ref = dhamenRef(row!.id);
     await this.db.update(subscriptionPaymentsTable).set({ gatewayRef: ref }).where(eq(subscriptionPaymentsTable.id, row!.id));
 

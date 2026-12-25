@@ -23,6 +23,7 @@ import { setModeMigrationHandler, setOwnerModeConflictHandler, setPlanChangeHand
  * Synthetic rows only (public repo). Nothing reaches ZATCA (billing's submission is stubbed in legacy-env), Moyasar
  * (the pay guard refuses before any call; activateFromPaidRow is called directly) or anyone's inbox.
  */
+const MIGRATION_0110 = join(__dirname, "../../../db/drizzle/0110_campaign_legal_points.sql");
 const MIGRATION_0090 = join(__dirname, "../../../db/drizzle/0090_plan_transitions.sql");
 const TODAY = riyadhToday();
 const ADMIN = 1;
@@ -78,6 +79,7 @@ describe("plan transitions (real Postgres)", { skip: fv2DbSkip }, () => {
     process.env.PLAN_TRANSITION_SWEEP_DISABLED = "1";
     env = await legacyEnv("wired");
     await env.t.apply(MIGRATION_0090);
+    await env.t.apply(MIGRATION_0110);
     const pool = env.t.pool;
     const admin = new FinanceV2AdminService(pool, env.flag, env.setup);
     reset = new LedgerResetService(pool, env.flag, env.setup, admin, env.worker);

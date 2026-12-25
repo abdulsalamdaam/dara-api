@@ -36,6 +36,9 @@ const PUBLIC: Record<string, string> = {
   "POST /auth/email-otp/request": "login",
   "POST /auth/email-otp/verify": "login",
   "POST /auth/register": "self-registration",
+  "GET /public/legal": "the current legal documents (sign-up and the footer link to them)",
+  "GET /public/legal/:key": "one legal document's published text",
+  "GET /public/promotions": "offers running now (landing page)",
   "POST /auth/verify-email": "email verification link",
   "POST /auth/verify-email-otp": "email verification code",
   "POST /auth/resend-verification": "email verification",
@@ -55,6 +58,9 @@ const PUBLIC: Record<string, string> = {
 /** Authenticated, but open to every portal login on purpose. */
 const OPEN: Record<string, string> = {
   "GET /auth/me": "the caller's own profile",
+  "GET /me/legal/pending": "documents the caller still has to accept",
+  "POST /me/legal/accept": "the caller's own consent",
+  "GET /me/legal/consents": "the caller's own consent record",
   "GET /auth/me/permissions": "the caller's own permission list (the web gates its UI on it)",
   "POST /auth/logout": "end the caller's own sessions (no-op for owner tokens)",
   "POST /auth/me/change-password": "the caller's own password",

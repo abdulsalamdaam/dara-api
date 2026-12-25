@@ -21,6 +21,7 @@ import { EmailService } from "../email/email.service";
 import { AppLogService } from "../../common/logging/app-log.service";
 import { SubscriptionInvoiceService } from "./subscription-invoice.service";
 import { activateFromPaidRow, evidenceFromPayment, resolvePaySelection, sharedGroupCharge, verifyMoyasarPaid } from "./subscription.module";
+import { attachOffer } from "../campaign/promotions";
 
 /**
  * Recurring subscription billing with Moyasar tokens (migration 0097).
@@ -155,7 +156,7 @@ export class RecurringBillingService {
    */
   async startCheckout(user: AuthUser, body: any) {
     if (!tokenizationEnabled(user.ownerUserId ?? user.id)) throw new BadRequestException({ code: "TOKENIZATION_DISABLED", message: "الدفع داخل التطبيق غير مفعّل" });
-    const { ownerId, plan, cycle, amount, shared } = await resolvePaySelection(this.db, user, body);
+    const { ownerId, plan, cycle, amount, shared, offer } = await resolvePaySelection(this.db, user, body);
 
     // One open checkout per account: an earlier one the user abandoned is closed
     // — unless Moyasar says it was actually paid, in which case it is settled now.
@@ -185,6 +186,7 @@ export class RecurringBillingService {
         ? `اشتراك باقة «${planLabel}» الموحدة — ${CYCLE_LABEL_AR[cycle]} — تشمل ${shared.extras + 1} حسابات مرتبطة`
         : null,
     }).returning();
+    await attachOffer(this.db, row!.id, ownerId, offer);
 
     return {
       paymentId: row!.id,

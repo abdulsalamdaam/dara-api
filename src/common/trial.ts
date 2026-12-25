@@ -12,7 +12,7 @@ import { BadRequestException } from "@nestjs/common";
  */
 
 /** Days of free access a newly approved account gets unless an admin says otherwise. */
-export const DEFAULT_TRIAL_DAYS = 30;
+export const DEFAULT_TRIAL_DAYS = 14;
 
 /**
  * Ejar lookups (contracts fetched) an account may use while on its free trial

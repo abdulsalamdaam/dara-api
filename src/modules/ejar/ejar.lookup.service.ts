@@ -1,4 +1,4 @@
-import {
+import { Optional,
   BadRequestException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, NotFoundException,
   ConflictException, ServiceUnavailableException, UnprocessableEntityException,
 } from "@nestjs/common";
@@ -29,6 +29,7 @@ import type { EjarBody, EjarEndpointKey } from "./ejar.types";
 import type { LookupParty } from "./ejar.lookup.map";
 import { EJAR_PROPERTY_TYPE, EJAR_UNIT_TYPE, EJAR_USAGE, mapEjarValue } from "./ejar.import";
 import { ejarNumberTakenMessage } from "../../common/ejar-contract-number";
+import type { PointsHold } from "../campaign/points";
 
 export const EJAR_LOOKUP_STORE = Symbol("EJAR_LOOKUP_STORE");
 
@@ -268,9 +269,19 @@ export function toEjarHttp(err: unknown, opts: { withBody?: boolean } = {}): unk
   return err instanceof Error ? new BadRequestException(err.message) : new BadRequestException("Ejar call failed");
 }
 
+export const EJAR_POINTS = Symbol("EJAR_POINTS");
+/** The points wallet as the lookup uses it (campaign/ejar-points.ts). */
+export interface EjarPointsPort {
+  /** Price and balance; null when the service is not sold for points. */
+  offer(accountId: number): Promise<{ cost: number; balance: number } | null>;
+  hold(accountId: number, userId: number, contractNumber: string): Promise<PointsHold>;
+  settle(h: PointsHold): Promise<void>;
+  release(h: PointsHold): Promise<unknown>;
+}
+
 type Outcome =
   | { kind: "ok"; saved: SavedLookup; logs: unknown[] }
-  | { kind: "exhausted"; budget: EjarBudget }
+  | { kind: "exhausted"; budget: EjarBudget; planOnly: boolean }
   | { kind: "not_found"; logs: unknown[] }
   | { kind: "details_unavailable"; logs: unknown[] }
   | { kind: "pool_exhausted" }
@@ -300,6 +311,8 @@ export class EjarLookupService {
   constructor(
     private readonly client: EjarClientService,
     @Inject(EJAR_LOOKUP_STORE) private readonly store: EjarLookupStore,
+    /** Lookups past the plan quota, paid from the points wallet. Absent in unit tests: no points. */
+    @Optional() @Inject(EJAR_POINTS) private readonly points?: EjarPointsPort,
   ) {}
 
   /** Read per call so a changed env (and the tests) take effect immediately. */
@@ -332,6 +345,9 @@ export class EjarLookupService {
     return toCustomerBudget(b, b.enabled);
   }
 
+  /** Price and balance for a lookup past the plan's allowance; null = not sold for points. */
+  async pointsOffer(accountId: number) { return this.points ? this.points.offer(accountId) : null; }
+
   /**
    * The account's Ejar quota for this paid period and what it has used of it;
    * null = uncapped. The quota is the EFFECTIVE one (common/limits.ts): the
@@ -346,7 +362,29 @@ export class EjarLookupService {
     return { ...win, used: account };
   }
 
-  async lookup(user: AuthUser, body: { contract_number?: unknown; refresh?: unknown }): Promise<LookupResponse> {
+  /**
+   * `use_points: true` lets a lookup past the plan quota run on points, at the
+   * price the 429 (`points`) and `GET /me/points` state. The points come back
+   * when Ejar did not answer or does not know the number; a contract refused
+   * after Ejar delivered it was served, and is charged.
+   */
+  async lookup(user: AuthUser, body: { contract_number?: unknown; refresh?: unknown; use_points?: unknown }): Promise<LookupResponse> {
+    const paid: { hold: PointsHold | null } = { hold: null };
+    try {
+      const r = await this.lookupInner(user, body, paid);
+      if (paid.hold) await this.points!.settle(paid.hold);
+      return r;
+    } catch (err) {
+      if (paid.hold) {
+        const code = err instanceof HttpException ? (err.getResponse() as { code?: string })?.code : undefined;
+        if (code === "party_mismatch" || code === "scope_mismatch") await this.points!.settle(paid.hold);
+        else await this.points!.release(paid.hold);
+      }
+      throw err;
+    }
+  }
+
+  private async lookupInner(user: AuthUser, body: { contract_number?: unknown; refresh?: unknown; use_points?: unknown }, paid: { hold: PointsHold | null }): Promise<LookupResponse> {
     const contractNumber = normalizeContractNumber(body?.contract_number);
     if (!contractNumber) throw new BadRequestException({ code: "bad_format", message: BAD_FORMAT_MESSAGE });
 
@@ -372,6 +410,7 @@ export class EjarLookupService {
     const scope = await this.store.scope(accountId);
     const cfg = this.config();
     const refresh = body?.refresh === true || body?.refresh === "true";
+    const usePoints = body?.use_points === true;
 
     // A contract this account has fetched before is already counted against
     // its quota (usage counts contracts, ejar.usage.ts), so fetching it again
@@ -392,15 +431,24 @@ export class EjarLookupService {
     const outcome = await this.store.withBudgetLock<Outcome>(async () => {
       const [usage, quota, pool] = await Promise.all([this.store.usage(start, accountId), this.planQuota(accountId), this.store.callPool()]);
       // Gateway-wide caps always apply; the account's own caps only to a contract not yet counted.
-      const plan = alreadyCounted ? null : quota;
+      let plan = alreadyCounted ? null : quota;
       const cfgCap = alreadyCounted ? { ...cfg, perAccount: null } : cfg;
-      if (!canLookup(cfgCap, usage, plan)) return { kind: "exhausted", budget: computeBudget(cfg, usage, new Date(), plan) };
+      // Only the plan's own allowance can be bought past — never the gateway-wide cap.
+      const planOnly = !canLookup(cfgCap, usage, plan) && canLookup(cfgCap, usage, null);
+      if (!canLookup(cfgCap, usage, plan) && !(planOnly && this.points && usePoints)) {
+        return { kind: "exhausted", budget: computeBudget(cfg, usage, new Date(), plan), planOnly };
+      }
       // Dara's purchased gateway calls (Admin › Ejar usage): room for
       // Invoices + the second call, or nothing is sent.
       if (poolLeft(pool) < 2) return { kind: "pool_exhausted" };
       if (cfg.wrongNumbersPerDay != null) {
         const { start: today } = windowBounds("day");
         if ((await this.store.wrongNumbers(today!, accountId)) >= cfg.wrongNumbersPerDay) return { kind: "wrong_number_cap" };
+      }
+
+      if (planOnly) {
+        paid.hold = await this.points!.hold(accountId, user.id, contractNumber);
+        plan = null;
       }
 
       const logs: unknown[] = [];
@@ -438,7 +486,7 @@ export class EjarLookupService {
           // version's id). Fall back to Details — a third call, so it needs
           // its own headroom; without it, stop rather than overspend.
           const [now, nowPlan, nowPool] = await Promise.all([this.store.usage(start, accountId), this.planQuota(accountId), this.store.callPool()]);
-          if (!hasHeadroom(cfgCap, now, "details", alreadyCounted ? null : nowPlan) || poolLeft(nowPool) < 1) return { kind: "details_unavailable", logs };
+          if (!hasHeadroom(cfgCap, now, "details", alreadyCounted || paid.hold ? null : nowPlan) || poolLeft(nowPool) < 1) return { kind: "details_unavailable", logs };
           needDetails = true;
         }
       }
@@ -493,6 +541,8 @@ export class EjarLookupService {
             message: EJAR_BUDGET_EXHAUSTED_MESSAGE,
             // Only what is left (0 here): a customer is never told the allowance or its use.
             budget: toCustomerBudget(outcome.budget),
+            // What one more lookup costs in points, when that is on offer.
+            points: outcome.planOnly && this.points ? await this.points.offer(accountId) : null,
             // Ejar packs are granted by the admin only — the web says "contact us".
             addonAvailable: false,
             contactAdmin: true,

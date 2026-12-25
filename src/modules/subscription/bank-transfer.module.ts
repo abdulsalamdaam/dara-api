@@ -44,6 +44,8 @@ import { LimitsModule } from "../limits/limits.module";
 import { AddonCatalogService } from "../limits/addon-catalog.service";
 import { addonCharge, addonDescription } from "../limits/limits-billing.service";
 import { RECEIPT_MAX_BYTES, bankTransferEnabled, receiptProblem } from "../../common/bank-transfer";
+import { attachOffer } from "../campaign/promotions";
+import { POINTS_ADDON_KEY } from "../campaign/points";
 
 type Row = typeof subscriptionPaymentsTable.$inferSelect;
 type ReceiptFile = { buffer: Buffer; originalname: string; mimetype: string; size: number };
@@ -99,7 +101,7 @@ export class BankTransferService {
 
   /** The subscription row this receipt pays for — a fresh one, replacing a receipt still under review. */
   private async subscriptionRow(user: AuthUser, body: any): Promise<Row> {
-    const { ownerId, plan, cycle, amount, shared } = await resolvePaySelection(this.db, user, body);
+    const { ownerId, plan, cycle, amount, shared, offer } = await resolvePaySelection(this.db, user, body);
     // One subscription receipt under review at a time: a new upload replaces it.
     await this.db.update(subscriptionPaymentsTable).set({ status: "cancelled" }).where(and(
       eq(subscriptionPaymentsTable.userId, ownerId), eq(subscriptionPaymentsTable.kind, "subscription"),
@@ -112,6 +114,7 @@ export class BankTransferService {
         ? `اشتراك باقة «${resolvePackage(plan).labelAr}» الموحدة — ${CYCLE_LABEL_AR[cycle]} — تشمل ${shared.extras + 1} حسابات مرتبطة`
         : null,
     }).returning();
+    await attachOffer(this.db, row!.id, ownerId, offer);
     return row!;
   }
 
@@ -120,7 +123,7 @@ export class BankTransferService {
     if (!Number.isInteger(addonId) || addonId <= 0) throw new BadRequestException("invalid add-on id");
     const [addon] = await this.db.select().from(accountLimitAddonsTable)
       .where(and(eq(accountLimitAddonsTable.id, addonId), eq(accountLimitAddonsTable.accountId, accountId))).limit(1);
-    if (!addon || addon.source === "self_serve") throw new NotFoundException("Add-on not found");
+    if (!addon || (addon.source === "self_serve" && addon.limitKey !== POINTS_ADDON_KEY)) throw new NotFoundException("Add-on not found");
     if (addon.status !== "offered" && addon.status !== "pending_payment") {
       throw new BadRequestException(`هذه الإضافة ليست بانتظار الدفع · Add-on is ${addon.status}`);
     }

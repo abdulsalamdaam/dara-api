@@ -384,6 +384,37 @@ describe("the plan's Ejar lookup quota", () => {
     assert.equal((await httpError(w.svc.lookup(USER, { contract_number: numbers[7] }))).status, 429);
   });
 
+  it("past the quota a lookup can be paid with points: only on request, and given back when Ejar does not answer", async () => {
+    w = dworld();
+    w.store.plans[1] = period("tenant", "quarterly"); // 7
+    const wallet = { balance: 25, log: [] as string[] };
+    (w.svc as any).points = {
+      offer: async () => ({ cost: 10, balance: wallet.balance }),
+      hold: async () => { wallet.balance -= 10; wallet.log.push("hold"); return { id: 1, userId: 1, cost: 10 }; },
+      settle: async () => { wallet.log.push("settle"); },
+      release: async () => { wallet.balance += 10; wallet.log.push("release"); },
+    };
+    const numbers = Array.from({ length: 9 }, (_, i) => String(10000000300 + i));
+    numbers.slice(0, 8).forEach((n) => w.known.add(n));
+    for (const n of numbers.slice(0, 7)) await w.svc.lookup(USER, { contract_number: n, use_points: true });
+    assert.deepEqual(wallet.log, [], "the plan's own lookups never cost points");
+
+    const { status, body } = await httpError(w.svc.lookup(USER, { contract_number: numbers[7] }));
+    assert.equal(status, 429);
+    assert.deepEqual(body.points, { cost: 10, balance: 25 }, "the price is stated before anything is spent");
+    assert.deepEqual(wallet.log, []);
+
+    assert.equal((await w.svc.lookup(USER, { contract_number: numbers[7], use_points: true })).source, "ejar");
+    assert.deepEqual(wallet.log, ["hold", "settle"]);
+    // Already fetched: nothing more to pay.
+    await w.svc.lookup(USER, { contract_number: numbers[7], use_points: true });
+    assert.equal(wallet.log.length, 2);
+
+    await httpError(w.svc.lookup(USER, { contract_number: numbers[8], use_points: true })); // unknown to Ejar
+    assert.deepEqual(wallet.log.slice(2), ["hold", "release"]);
+    assert.equal(wallet.balance, 15);
+  });
+
   it("counts only the current paid period", async () => {
     w = dworld();
     w.store.plans[1] = period("tenant", "quarterly"); // floor(30 × 3/12) = 7

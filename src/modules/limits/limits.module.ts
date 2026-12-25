@@ -34,6 +34,6 @@ import { SubscriptionModule } from "../subscription/subscription.module";
     { provide: LIMITS_BILLING_PORT, useExisting: LimitsBillingService },
     { provide: LIMITS_NOTIFIER, useExisting: LimitsEmailNotifier },
   ],
-  exports: [LimitsService, AddonCatalogService],
+  exports: [LimitsService, AddonCatalogService, LIMITS_BILLING_PORT],
 })
 export class LimitsModule {}
