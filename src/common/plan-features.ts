@@ -31,27 +31,46 @@ const ALL: readonly PlanFeature[] = PLAN_FEATURE_KEYS;
 /** Plan → unlocked features. */
 const FEATURES_BY_PLAN: Record<PackagePlan, readonly PlanFeature[]> = {
   tenant: [],
-  basic: [],
+  basic: ["accounting"],
   professional: ALL,
   enterprise: ALL,
 };
 
 /**
- * Accounting on request (عقاري only): an admin may switch `accounting` on for
- * one account without changing its package. It lives in
- * account_limit_overrides under ACCOUNTING_ENABLED_KEY (1 = granted; no row =
- * the plan decides). It unlocks Finance v2 and nothing else — commission
- * (planAllowsCommission), the analysis reports, rental offers and every
- * عقاري quota (one landlord, the Ejar landlord-CR/ID pin) stay as the plan
- * says, because those read the plan alone.
+ * Accounting on request: an admin grant for one account on a plan that does
+ * not include it (account_limit_overrides, 1 = granted). عقاري used it until
+ * accounting became part of the package (Dec 2026), so no plan is grantable
+ * now; old grant rows stay and change nothing.
  */
 export const ACCOUNTING_ENABLED_KEY = "accounting.enabled";
 
 /** The plans an admin may grant accounting to. */
-export const ACCOUNTING_GRANTABLE_PLANS: readonly PackagePlan[] = ["basic"];
+export const ACCOUNTING_GRANTABLE_PLANS: readonly PackagePlan[] = [];
+
+/**
+ * Plans of a landlord who manages their own property (عقاري): accounting starts
+ * in Owner mode on a cash basis, and no commission is ever issued.
+ */
+const OWN_PROPERTY_PLANS: readonly PackagePlan[] = ["basic"];
+
+export function planIsOwnProperty(plan: string | null | undefined): boolean {
+  return OWN_PROPERTY_PLANS.includes(resolvePackage(plan).key);
+}
 
 export function planAccountingGrantable(plan: string | null | undefined): boolean {
   return ACCOUNTING_GRANTABLE_PLANS.includes(resolvePackage(plan).key);
+}
+
+/**
+ * Whether a stored feature list is an office plan's (المكاتب / الشركات): it
+ * manages other landlords' money, so moving onto it switches the ledger to
+ * Manager mode and starts commission. Read off `advanced_reports`, which only
+ * office plans ever had — `accounting` no longer tells them apart, عقاري has
+ * it too (Dec 2026), and older account_plan_changes rows must keep reading right.
+ */
+export const OFFICE_FEATURE: PlanFeature = "advanced_reports";
+export function featuresAreOffice(features: readonly string[]): boolean {
+  return features.includes(OFFICE_FEATURE);
 }
 
 /** Ops report ids that need a feature (everything else stays open on every plan). */
@@ -97,7 +116,7 @@ export function planKeysAccountingGrantable(): string[] {
 }
 
 const LOCK_MESSAGE_AR: Record<PlanFeature, string> = {
-  accounting: "المحاسبة متاحة في باقة «المكاتب العقارية» وباقة «الشركات». قم بترقية باقتك لاستخدامها.",
+  accounting: "المحاسبة متاحة في باقات «عقاري» و«المكاتب العقارية» و«الشركات». قم بترقية باقتك لاستخدامها.",
   advanced_reports: "هذا التقرير التحليلي متاح في باقة «المكاتب العقارية» وباقة «الشركات». قم بترقية باقتك لعرضه.",
   rental_offers: "عروض التأجير متاحة في باقة «المكاتب العقارية» وباقة «الشركات». قم بترقية باقتك لإصدارها.",
 };
@@ -131,8 +150,7 @@ export class PlanUpgradeRequiredException extends ForbiddenException {
 
 /**
  * Commission (فاتورة عمولة, COM-…) — the office billing a landlord for managing
- * his property — is an Offices/Companies activity: it rides on `accounting`,
- * exactly as Finance v2's own commission run does (`fv2PlanEntitledSql`), so
+ * his property — is an Offices/Companies activity, exactly as Finance v2's own commission run does (`fv2PlanEntitledSql`), so
  * عقاري (`basic`) and `tenant` never issue one, by any path: the legacy paired
  * commission on rent-invoice approval, a manual commission document, approving
  * a commission draft left from before a downgrade, or the v2 month-end run.
@@ -143,8 +161,8 @@ export class PlanUpgradeRequiredException extends ForbiddenException {
  * an admin-assigned plan is that plan, null/unknown/`broker` → professional.
  */
 export function planAllowsCommission(plan: string | null | undefined): boolean {
-  // The plan alone: an admin accounting grant on عقاري never brings commission.
-  return planHasFeature(plan, "accounting");
+  // عقاري has accounting but manages its own property, so it never bills commission.
+  return planHasFeature(plan, "accounting") && !planIsOwnProperty(plan);
 }
 
 export const COMMISSION_LOCK_MESSAGE_AR =

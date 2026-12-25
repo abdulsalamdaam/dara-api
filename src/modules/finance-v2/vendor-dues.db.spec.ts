@@ -43,7 +43,7 @@ const lastOf = (monthsFromNow: number) => {
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve"];
 const user = { ...userOf(U), permissions: PERMS };
 const R1_R8 = ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"];
 

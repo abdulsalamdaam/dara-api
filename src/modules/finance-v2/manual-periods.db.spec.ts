@@ -21,11 +21,11 @@ import { ChartService } from "./chart.service";
  */
 const U = 7101;
 const OTHER = 7102;
-const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write"];
+const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holder = { id: U, ownerUserId: null, ownerScopeId: null, role: "user", permissions: ALL } as any;
 // Accountants (employees): draft + approve, but not settings (no invoices.delete).
-const empA = { id: 9101, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: ALL.filter((p) => p !== "invoices.delete") } as any;
-const empB = { id: 9102, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: ALL.filter((p) => p !== "invoices.delete") } as any;
+const empA = { id: 9101, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: ALL.filter((p) => p !== "invoices.delete" && p !== "accounting.settings") } as any;
+const empB = { id: 9102, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: ALL.filter((p) => p !== "invoices.delete" && p !== "accounting.settings") } as any;
 
 const err = (code: string, status?: number) => (e: any) => {
   const body = e?.getResponse?.();

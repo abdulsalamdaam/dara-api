@@ -29,7 +29,7 @@ const lastOf = (monthsFromNow: number) => {
   return d.toISOString().slice(0, 10);
 };
 const tomorrow = (() => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve"];
 const user = { ...userOf(U), permissions: PERMS };
 
 async function drain(env: LegacyEnv, u = U) {

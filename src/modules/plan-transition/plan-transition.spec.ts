@@ -20,7 +20,9 @@ describe("plan transitions — direction", () => {
     assert.equal(planDirection("enterprise", "tenant"), "downgrade");
     assert.equal(planDirection("professional", "enterprise"), "lateral", "T17: same features");
     assert.equal(planDirection("enterprise", "professional"), "lateral");
-    assert.equal(planDirection("basic", "tenant"), "lateral");
+    assert.equal(planDirection("basic", "tenant"), "downgrade", "عقاري includes accounting, tenant does not");
+    assert.equal(planDirection("tenant", "basic"), "upgrade");
+    assert.equal(planDirection("basic", "professional"), "upgrade");
     assert.equal(planDirection("broker", "professional"), "lateral", "the unassigned default resolves to professional");
     assert.equal(planDirection("basic", "basic"), "lateral");
   });

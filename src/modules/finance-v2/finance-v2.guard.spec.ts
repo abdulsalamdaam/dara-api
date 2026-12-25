@@ -7,7 +7,7 @@ import { FlagUnavailableError } from "./flag.service";
 import { FinanceV2StatusController } from "./controllers/status.controller";
 
 const holder = { id: 10, email: "", role: "user", ownerUserId: null, ownerScopeId: null,
-  permissions: ["reports.view", "payments.view", "invoices.write", "expenses.write", "expenses.approve", "payments.write"] };
+  permissions: ["reports.view", "payments.view", "invoices.write", "expenses.write", "expenses.approve", "payments.write", "accounting.view", "accounting.write", "accounting.approve"] };
 
 function ctxFor(user: any, meta: Record<string, unknown> = {}) {
   const req: any = { user };
@@ -42,7 +42,7 @@ describe("FinanceV2Guard (DESIGN §1.2, §10.2)", () => {
   });
   it("403 without the capability; 403 for owner-mobile tokens unless allowed", async () => {
     const g = new FinanceV2Guard(flagWith(on), new Reflector());
-    const employee = { ...holder, ownerUserId: 10, permissions: ["reports.view", "payments.view"] };
+    const employee = { ...holder, ownerUserId: 10, permissions: ["reports.view", "payments.view", "accounting.view"] };
     await assert.rejects(g.canActivate(ctxFor(employee, { "fv2:capability": "settings" }).ctx), ForbiddenException);
     const ownerTok = { ...holder, role: "owner", ownerScopeId: 4, permissions: [] };
     await assert.rejects(g.canActivate(ctxFor(ownerTok).ctx), ForbiddenException);

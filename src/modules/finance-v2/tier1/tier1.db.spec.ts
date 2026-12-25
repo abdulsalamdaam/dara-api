@@ -32,7 +32,7 @@ const lastOf = (monthsFromNow: number) => {
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
 };
-const user = { ...userOf(U), permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve"] };
+const user = { ...userOf(U), permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "accounting.view", "accounting.write", "accounting.approve"] };
 const IBAN_B = makeSaudiIban("80", "000000000000123456");
 
 async function drain(env: LegacyEnv, u = U) {

@@ -93,7 +93,7 @@ interface Stats {
 }
 
 const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "invoices.delete", "expenses.write", "expenses.approve",
-  "contracts.view", "contracts.write"];
+  "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 
 class SequenceFailure extends Error {}
 

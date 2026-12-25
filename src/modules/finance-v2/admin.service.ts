@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { FV2_POOL, withTx, type Fv2Client, type Fv2Pool } from "./db";
 import { FinanceFlagService, type AccountingMode } from "./flag.service";
-import { ACCOUNTING_ENABLED_KEY, FEATURE_REQUIRED_PLAN, planAccountingGrantable, planHasFeature } from "../../common/plan-features";
+import { ACCOUNTING_ENABLED_KEY, FEATURE_REQUIRED_PLAN, planIsOwnProperty, planHasFeature } from "../../common/plan-features";
 import { FinanceSetupService } from "./setup.service";
 import { isCustomerAccount } from "../../common/permissions";
 import { LOCK_KEYS } from "./lock-keys";
@@ -86,7 +86,7 @@ export class FinanceV2AdminService {
       if (!cur && body.enabled) {
         // A new عقاري ledger recognises rent on collection (accountant note 5, 27 Nov 2026), as auto-provisioning does.
         const plan = (await c.query(`select package_plan from users where id = $1`, [accountUserId])).rows[0]?.package_plan ?? null;
-        if (plan != null && planAccountingGrantable(plan) && s.rent_revenue_basis !== "cash") {
+        if (plan != null && planIsOwnProperty(plan) && s.rent_revenue_basis !== "cash") {
           await c.query(`update finance_settings set rent_revenue_basis = 'cash', updated_at = now() where account_user_id = $1`, [accountUserId]);
           await this.event(c, accountUserId, actorUserId, "rent_revenue_basis", s.rent_revenue_basis ?? "accrual", "cash", body.reason);
         }

@@ -17,7 +17,7 @@ const monthStart = (back: number) => {
   const [y, m] = today.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1 - back, 1)).toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write", "accounting.view"];
 const user = { ...userOf(U), permissions: PERMS };
 
 describe("rent revenue basis: cash releases rent as it is received", { skip: fv2DbSkip }, () => {

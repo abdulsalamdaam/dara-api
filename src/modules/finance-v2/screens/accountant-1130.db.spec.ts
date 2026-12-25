@@ -34,7 +34,7 @@ const firstOf = (n: number) => {
   return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10);
 };
 const lastOf = (n: number) => { const d = new Date(`${firstOf(n + 1)}T00:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "invoices.delete"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "invoices.delete", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holder = { ...userOf(U), permissions: PERMS, ownerScopeId: null } as any;
 
 async function drain(env: LegacyEnv) {

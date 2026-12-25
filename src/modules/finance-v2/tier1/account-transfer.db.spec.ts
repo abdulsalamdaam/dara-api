@@ -24,10 +24,10 @@ import { FinanceV2Tier1Controller } from "../controllers/tier1.controller";
  */
 const U = 7801;
 const V = 7802; // another account: its boxes are invisible to U
-const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write"];
+const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holder = (id: number) => ({ id, ownerUserId: null, ownerScopeId: null, role: "user", permissions: ALL }) as any;
 /** An employee with `money` (payments.write) but not `settings`. */
-const cashier = (id: number, scope: number) => ({ id, ownerUserId: scope, ownerScopeId: null, role: "employee", permissions: ["reports.view", "payments.view", "payments.write"] }) as any;
+const cashier = (id: number, scope: number) => ({ id, ownerUserId: scope, ownerScopeId: null, role: "employee", permissions: ["reports.view", "payments.view", "payments.write", "accounting.view"] }) as any;
 
 const today = riyadhToday();
 const monthStart = `${today.slice(0, 8)}01`;

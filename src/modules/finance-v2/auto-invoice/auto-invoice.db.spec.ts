@@ -25,7 +25,7 @@ const addDays = (iso: string, n: number) => {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve"];
 const userFor = (u: number) => ({ ...userOf(u), permissions: PERMS });
 
 async function linkHolder(env: LegacyEnv, u: number, s: Seed) {

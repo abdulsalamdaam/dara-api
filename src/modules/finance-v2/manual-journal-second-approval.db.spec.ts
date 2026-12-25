@@ -14,7 +14,7 @@ import { FinanceSettingsService } from "./settings.service";
  * approve it, the account holder included. Off: the existing rules (the holder approves his own). Synthetic data only.
  */
 const today = riyadhToday();
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "contracts.delete"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "contracts.delete", "accounting.view", "accounting.write", "accounting.approve"];
 
 describe("fv2 manual journals: second-person approval above an amount (real Postgres)", { skip: fv2DbSkip }, () => {
   const M = 6471; // the account holder, with an employee E who can approve

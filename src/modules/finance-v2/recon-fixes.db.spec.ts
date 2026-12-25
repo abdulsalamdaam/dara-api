@@ -35,7 +35,7 @@ const lastOf = (monthsFromNow: number) => {
   return d.toISOString().slice(0, 10);
 };
 const user = userOf(U);
-const approver = { ...user, permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete"] };
+const approver = { ...user, permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"] };
 
 async function drain(env: LegacyEnv) {
   await env.recognizer.runAccount(U);

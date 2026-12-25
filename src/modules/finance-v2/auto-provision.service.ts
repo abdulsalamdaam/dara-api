@@ -12,7 +12,7 @@ import { STAFF_ROLE_KEYS } from "../../common/permissions";
 import { setFv2EntitlementHandler } from "./auto-provision-signal";
 import { ModeMigrationService } from "./mode-migration.service";
 import { FinanceV2AdminService } from "./admin.service";
-import { planAccountingGrantable } from "../../common/plan-features";
+import { planIsOwnProperty } from "../../common/plan-features";
 
 /**
  * Settings events that hand a not-started ledger to the admin: after a reset / restore / mode migration the admin
@@ -481,7 +481,7 @@ export class FinanceV2AutoProvisionService implements OnModuleInit, OnModuleDest
    */
   private async packageDefaults(c: Pick<Fv2Client, "query">, accountUserId: number): Promise<{ mode: "owner" | "manager"; basis: "cash" } | null> {
     const plan = (await c.query(`select package_plan from users where id = $1`, [accountUserId])).rows[0]?.package_plan ?? null;
-    if (plan == null || !planAccountingGrantable(plan)) return null;
+    if (plan == null || !planIsOwnProperty(plan)) return null;
     const mode = await new FinanceV2AdminService(this.pool, this.flag, this.setup).suggestMode(accountUserId, c as Fv2Client);
     return { mode, basis: "cash" };
   }

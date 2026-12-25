@@ -25,7 +25,7 @@ import { sqlOf } from "./hooks/sql";
  *  3. A contract terminated before Finance v2 was enabled lost its landlord
  *     dimension (contract_units are hard-deleted on terminate).
  */
-const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write"];
+const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holderOf = (id: number) => ({ id, ownerUserId: null, ownerScopeId: null, role: "user", permissions: ALL }) as any;
 
 describe("finance v2 Phase-2 gaps (real Postgres)", { skip: fv2DbSkip }, () => {

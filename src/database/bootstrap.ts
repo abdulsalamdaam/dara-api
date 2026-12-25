@@ -989,6 +989,15 @@ export async function ensureSchema(): Promise<void> {
       log.warn(`ensure 0081 rbac grants failed: ${err?.message || err}`);
     }
 
+    // Accounting permission keys (0109): once, after the presets, so custom roles keep the access they had.
+    try {
+      const acctPerms = findSqlFile(join("drizzle", "0109_accounting_permissions.sql"));
+      if (acctPerms) await client.query(readFileSync(acctPerms, "utf8"));
+      else log.error("0109_accounting_permissions.sql not found — custom roles lose access to accounting");
+    } catch (err: any) {
+      log.error(`ensure 0109 accounting permissions failed: ${err?.message || err}`);
+    }
+
     // Phase 2: seed data (only if users-table is empty and data.sql exists)
     const userCount = await client.query<{ count: string }>(
       `select count(*)::text as count from public.users`,

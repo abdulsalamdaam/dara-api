@@ -13,7 +13,7 @@ import { fromHalalas, toHalalas } from "../finance-v2/money";
 import { sqlOf } from "../finance-v2/hooks/sql";
 import { signalFv2Entitlement } from "../finance-v2/auto-provision-signal";
 import { STAFF_ROLE_KEYS } from "../../common/permissions";
-import { planFeatures, planHasFeature, type PlanFeature } from "../../common/plan-features";
+import { featuresAreOffice, planFeatures, planHasFeature, type PlanFeature } from "../../common/plan-features";
 import { isPackagePlan, planAllowedForUserType, planUserTypeError } from "../../common/packages";
 import { planLimits } from "../../common/quota";
 import { commissionFrom } from "../../common/commission-start";
@@ -250,7 +250,7 @@ export class PlanTransitionService implements OnModuleInit, OnModuleDestroy {
     }
     const fromFeatures = from == null ? [] : planFeatures(from);
     const toFeatures = planFeatures(to);
-    const gainsAccounting = direction === "upgrade" && toFeatures.includes("accounting") && !fromFeatures.includes("accounting");
+    const gainsAccounting = direction === "upgrade" && featuresAreOffice(toFeatures) && !featuresAreOffice(fromFeatures);
     const seed: Step[] = c.forced && direction === "downgrade" ? [{ key: "downgrade_snapshot", status: "pending", at: new Date().toISOString(), detail: { forced: true } }] : [];
     const [row] = (await this.pool.query(
       `insert into account_plan_changes (account_user_id, from_plan, to_plan, from_features, to_features, direction, source,
@@ -286,8 +286,8 @@ export class PlanTransitionService implements OnModuleInit, OnModuleDestroy {
     };
 
     const from = arr(ch.from_features), to = arr(ch.to_features);
-    const gains = ch.direction === "upgrade" && to.includes("accounting") && !from.includes("accounting");
-    const loses = ch.direction === "downgrade" && from.includes("accounting") && !to.includes("accounting");
+    const gains = ch.direction === "upgrade" && featuresAreOffice(to) && !featuresAreOffice(from);
+    const loses = ch.direction === "downgrade" && featuresAreOffice(from) && !featuresAreOffice(to);
 
     // A newer change of the same account supersedes whatever this one has not finished.
     const [newer] = (await this.pool.query(
@@ -462,7 +462,7 @@ export class PlanTransitionService implements OnModuleInit, OnModuleDestroy {
     const from: string | null = u.package_plan ?? null;
     const f = from == null ? [] : planFeatures(from), t = planFeatures(to);
     const gained = t.filter((x) => !f.includes(x)), lost = f.filter((x) => !t.includes(x));
-    const gains = gained.includes("accounting"), loses = lost.includes("accounting");
+    const gains = featuresAreOffice(gained), loses = featuresAreOffice(lost);
 
     const limits = await planLimits(this.db, accountUserId, to);
     const { fs, adminOff } = await this.settings(accountUserId);
@@ -632,7 +632,7 @@ export class PlanTransitionService implements OnModuleInit, OnModuleDestroy {
       [accountUserId])).rows;
     if (!r) return { change: null, checklist: [], showUntil: null };
     const change = this.toDto(r);
-    const gains = change.direction === "upgrade" && change.toFeatures.includes("accounting") && !change.fromFeatures.includes("accounting");
+    const gains = change.direction === "upgrade" && featuresAreOffice(change.toFeatures) && !featuresAreOffice(change.fromFeatures);
     const created = new Date(change.createdAt).getTime();
     const showUntil = new Date(created + CHECKLIST_DAYS * 86_400_000).toISOString();
     if (!gains || Date.now() > created + CHECKLIST_DAYS * 86_400_000) return { change, checklist: [], showUntil: gains ? showUntil : null };

@@ -44,7 +44,7 @@ const lastOf = (monthsFromNow: number) => {
 };
 const dayOf = (monthsFromNow: number, day: number) => `${firstOf(monthsFromNow).slice(0, 8)}${String(day).padStart(2, "0")}`;
 const monthOf = (monthsFromNow: number) => firstOf(monthsFromNow).slice(0, 7);
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve"];
 const userFor = (u: number) => ({ ...userOf(u), permissions: PERMS });
 const ctl = (mod: unknown) => (Reflect as any).getMetadata("controllers", mod)[0];
 

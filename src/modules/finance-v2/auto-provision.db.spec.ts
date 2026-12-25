@@ -67,7 +67,7 @@ describe("finance v2 auto-provisioning for plan-entitled accounts (real Postgres
     const role = (await q(`insert into roles (key, label_ar, label_en, permissions) values ('super_admin', 'مشرف', 'Super admin', '[]') returning id`))[0].id;
     staff = (await q(`insert into users (email, password_hash, name, role_id) values ('staff@example.test', 'x', 'Staff', $1) returning id`, [role]))[0].id;
     for (const u of [A, B, C, D, E]) await history(u);
-    await q(`insert into users (id, email, password_hash, name, user_type, package_plan) values ($1, 'f@example.test', 'x', 'Synthetic F', 'company', 'basic')`, [F]);
+    await q(`insert into users (id, email, password_hash, name, user_type, package_plan) values ($1, 'f@example.test', 'x', 'Synthetic F', 'company', 'tenant')`, [F]);
     auto = mkAuto(mkBackfill());
     auto2 = mkAuto(mkBackfill());
     dirty = mkBackfill(DirtyDryRun as any) as DirtyDryRun;
@@ -182,12 +182,10 @@ describe("finance v2 auto-provisioning for plan-entitled accounts (real Postgres
     assert.equal((await settings(G)).ledger_started_at, null);
   });
 
-  it("عقاري with accounting granted: provisioned in Owner mode with cash-basis rent, and started (accountant note 5)", async () => {
+  it("عقاري (accounting is in the package): provisioned in Owner mode with cash-basis rent, and started (accountant note 5)", async () => {
     const H = 6908;
     await q(`insert into users (id, email, password_hash, name, user_type, package_plan) values ($1, 'h@example.test', 'x', 'Synthetic H', 'individual', 'basic')`, [H]);
-    assert.equal((await auto.ensure(H, "spec", { today: TODAY })).outcome, "not_eligible", "not entitled before the grant");
-    await q(`insert into account_limit_overrides (account_id, limit_key, value, note) values ($1, 'accounting.enabled', 1, 'Synthetic grant')`, [H]);
-    const r = await auto.ensure(H, "admin_accounting_grant", { today: TODAY });
+    const r = await auto.ensure(H, "spec", { today: TODAY });
     assert.equal(r.outcome, "started", JSON.stringify(r));
     const s = await settings(H);
     assert.equal(s.accounting_mode, "owner");
@@ -269,12 +267,12 @@ describe("finance v2 auto-provisioning for plan-entitled accounts (real Postgres
     assert.equal(await count(`select count(*) n from accounts where user_id = $1`, [D]), COA_TEMPLATE.length);
   });
 
-  it("plan gate: a basic account is never provisioned; upgrading makes it a candidate; a downgrade leaves the stored flag alone", async () => {
+  it("plan gate: a tenant account is never provisioned; upgrading makes it a candidate; a downgrade leaves the stored flag alone", async () => {
     assert.equal((await auto.ensure(F, "spec", { today: TODAY })).outcome, "not_eligible");
     assert.equal(await settings(F), undefined);
     await q(`update users set package_plan = 'professional' where id = $1`, [F]);
     assert.equal((await auto.ensure(F, "spec", { today: TODAY })).outcome, "started");
-    await q(`update users set package_plan = 'basic' where id = $1`, [F]);
+    await q(`update users set package_plan = 'tenant' where id = $1`, [F]);
     env.flag.invalidate(F);
     assert.equal(await env.flag.isOn(F), false, "effective off");
     assert.equal((await settings(F)).finance_v2_enabled, true, "stored flag untouched");

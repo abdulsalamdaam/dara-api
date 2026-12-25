@@ -25,14 +25,14 @@ describe("finance v2 plan gate (real Postgres)", { skip: fv2DbSkip }, () => {
       await q(`insert into ledger_outbox (user_id, source_type, source_id, event, occurred_on, payload) values ($1, 'payment', 1, 'charged', current_date, '{}'::jsonb)`, [id]);
     }
     // No settings row at all, on a locked plan.
-    ids.bare = (await q(`insert into users (email, name, package_plan) values ('bare@example.test', 'Synthetic', 'basic') returning id`)).rows[0].id;
+    ids.bare = (await q(`insert into users (email, name, package_plan) values ('bare@example.test', 'Synthetic', 'tenant') returning id`)).rows[0].id;
   });
   after(async () => t?.drop());
 
-  const entitled = ["professional", "enterprise", "broker"];
-  const locked = ["basic", "tenant"];
+  const entitled = ["basic", "professional", "enterprise", "broker"];
+  const locked = ["tenant"];
 
-  it("the flag service: effective off on basic/tenant, stored flag reported as on", async () => {
+  it("the flag service: effective off on tenant, stored flag reported as on", async () => {
     for (const p of entitled) assert.equal(await flag.isOn(ids[p]), true, p);
     for (const p of locked) {
       const s = await flag.stateStrict(ids[p]);
@@ -58,7 +58,7 @@ describe("finance v2 plan gate (real Postgres)", { skip: fv2DbSkip }, () => {
 
   it("downgrade then upgrade: the stored flag is untouched and comes back", async () => {
     const id = ids.professional;
-    await q(`update users set package_plan = 'basic' where id = $1`, [id]);
+    await q(`update users set package_plan = 'tenant' where id = $1`, [id]);
     flag.invalidate(id);
     assert.equal(await flag.isOn(id), false);
     assert.equal((await q(`select finance_v2_enabled as e from finance_settings where account_user_id = $1`, [id])).rows[0].e, true);

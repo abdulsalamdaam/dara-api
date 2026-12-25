@@ -63,6 +63,13 @@ export const PERMISSIONS = {
   EXPENSES_WRITE:   "expenses.write",
   EXPENSES_APPROVE: "expenses.approve",
 
+  // Accounting (the ledger section): see it, prepare entries, approve / close, change its settings.
+  // Recording money and expenses there stays on payments.write / expenses.write.
+  ACCOUNTING_VIEW:     "accounting.view",
+  ACCOUNTING_WRITE:    "accounting.write",
+  ACCOUNTING_APPROVE:  "accounting.approve",
+  ACCOUNTING_SETTINGS: "accounting.settings",
+
   // Subscription/billing management (General Manager).
   SUBSCRIPTION_MANAGE: "subscription.manage",
 
@@ -84,7 +91,7 @@ const VIEW_ONLY: Permission[] = [
   PERMISSIONS.PROPERTIES_VIEW, PERMISSIONS.UNITS_VIEW, PERMISSIONS.CONTRACTS_VIEW,
   PERMISSIONS.PAYMENTS_VIEW, PERMISSIONS.OWNERS_VIEW, PERMISSIONS.TENANTS_VIEW,
   PERMISSIONS.MAINTENANCE_VIEW, PERMISSIONS.FACILITIES_VIEW, PERMISSIONS.CAMPAIGNS_VIEW,
-  PERMISSIONS.REPORTS_VIEW, PERMISSIONS.INVOICES_VIEW,
+  PERMISSIONS.REPORTS_VIEW, PERMISSIONS.INVOICES_VIEW, PERMISSIONS.ACCOUNTING_VIEW,
 ];
 
 const FULL_TENANT_ADMIN: Permission[] = [
@@ -103,6 +110,7 @@ const FULL_TENANT_ADMIN: Permission[] = [
   PERMISSIONS.INVOICES_VIEW, PERMISSIONS.INVOICES_WRITE, PERMISSIONS.INVOICES_DELETE,
   PERMISSIONS.ZATCA_ONBOARD, PERMISSIONS.ZATCA_PROMOTE_PRODUCTION,
   PERMISSIONS.EXPENSES_VIEW, PERMISSIONS.EXPENSES_WRITE, PERMISSIONS.EXPENSES_APPROVE,
+  PERMISSIONS.ACCOUNTING_VIEW, PERMISSIONS.ACCOUNTING_WRITE, PERMISSIONS.ACCOUNTING_APPROVE, PERMISSIONS.ACCOUNTING_SETTINGS,
   PERMISSIONS.SUBSCRIPTION_MANAGE,
   PERMISSIONS.TEAM_MANAGE, PERMISSIONS.COMPANY_MANAGE, // rbac (outside finance-v2: additive)
 ];
@@ -198,6 +206,7 @@ export const EMPLOYEE_PRESETS: Record<string, { labelAr: string; labelEn: string
       PERMISSIONS.MAINTENANCE_VIEW, PERMISSIONS.MAINTENANCE_WRITE,
       PERMISSIONS.PAYMENTS_VIEW,
       PERMISSIONS.REPORTS_VIEW,
+      PERMISSIONS.ACCOUNTING_VIEW,
     ],
   },
   // 3) مسؤول العقود — contracts only: create/edit drafts, attachments, add
@@ -226,6 +235,7 @@ export const EMPLOYEE_PRESETS: Record<string, { labelAr: string; labelEn: string
       PERMISSIONS.CONTRACTS_VIEW,
       PERMISSIONS.TENANTS_VIEW,
       PERMISSIONS.REPORTS_VIEW,
+      PERMISSIONS.ACCOUNTING_VIEW,
     ],
   },
   // 5) المحاسب — finance: installments, invoices, payments, receipts, taxes,
@@ -244,6 +254,7 @@ export const EMPLOYEE_PRESETS: Record<string, { labelAr: string; labelEn: string
       PERMISSIONS.PROPERTIES_VIEW,
       PERMISSIONS.UNITS_VIEW,
       PERMISSIONS.REPORTS_VIEW,
+      PERMISSIONS.ACCOUNTING_VIEW, PERMISSIONS.ACCOUNTING_WRITE, PERMISSIONS.ACCOUNTING_APPROVE, PERMISSIONS.ACCOUNTING_SETTINGS,
     ],
   },
   // 6) مسؤول الصيانة — maintenance, suppliers/technicians (facilities),

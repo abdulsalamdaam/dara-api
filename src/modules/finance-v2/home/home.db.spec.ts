@@ -17,7 +17,7 @@ import { FinanceHomeService } from "./home.service";
 const today = riyadhToday();
 const firstOf = (n: number) => { const [y, m] = today.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10); };
 const lastOf = (n: number) => { const d = new Date(`${firstOf(n + 1)}T00:00:00Z`); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve"];
 const userFor = (id: number) => ({ ...userOf(id), permissions: PERMS });
 
 async function drain(env: LegacyEnv, u: number) {
@@ -99,6 +99,7 @@ describe("fv2 accounting home (real Postgres)", { skip: fv2DbSkip }, () => {
   it("عقاري (Owner mode): the month on the cash basis by property; no trust card", async () => {
     const U = 7102; const user = userFor(U);
     const s = await seedAccount(env, U); await enableV2(env, U, "owner");
+    await env.q(`update finance_settings set rent_revenue_basis = 'cash' where account_user_id = $1`, [U]);
     const c: any = await env.contracts.create(user, {
       unitIds: [s.unitH1], tenantId: s.tenant, tenantName: "Synthetic Tenant", startDate: firstOf(0), endDate: lastOf(11),
       monthlyRent: "1500", paymentFrequency: "monthly", vatEnabled: false,
@@ -106,6 +107,7 @@ describe("fv2 accounting home (real Postgres)", { skip: fv2DbSkip }, () => {
     const [first] = await installments(c.id);
     await env.payments.addCollection(user, String(first.id), { amount: "1500", collectedDate: today, method: "bank_transfer" });
     await drain(env, U);
+    await drain(env, U); // rent becomes revenue on the pass after its collection is posted
 
     const r: any = await home.home(U, {});
     assert.equal(r.variant, "aqari");

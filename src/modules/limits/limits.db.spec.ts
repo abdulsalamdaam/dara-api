@@ -80,8 +80,8 @@ describe("account limits — LimitsService (real Postgres)", { skip: fv2DbSkip }
     assert.equal(lim(v, "ejar_lookups").base, 90);
     assert.equal(lim(v, "ejar_lookups").window, "period");
     assert.deepEqual(v.ejar, { mode: "default", envMode: "all", effective: true });
-    // accounting on request (95353e4): عقاري (basic) does not include it but may be granted it.
-    assert.deepEqual(v.accounting, { planIncludes: false, grantable: true, granted: false, effective: false });
+    // عقاري (basic) includes accounting (Dec 2026).
+    assert.deepEqual(v.accounting, { planIncludes: true, grantable: false, granted: false, effective: true });
     assert.deepEqual(v.overrides, []);
     assert.deepEqual(v.events, []);
   });

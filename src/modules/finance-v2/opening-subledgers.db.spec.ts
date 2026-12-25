@@ -35,10 +35,10 @@ import { join } from "node:path";
 const U = 7611;
 const today = riyadhToday();
 const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete",
-  "contracts.view", "contracts.write"];
+  "contracts.view", "contracts.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holder = { id: U, ownerUserId: null, ownerScopeId: null, role: "user", email: `fv2-spec-${U}@example.test`, permissions: PERMS } as any;
-const empA = { id: 9611, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: PERMS.filter((p) => p !== "invoices.delete") } as any;
-const empB = { id: 9612, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: PERMS.filter((p) => p !== "invoices.delete") } as any;
+const empA = { id: 9611, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: PERMS.filter((p) => p !== "invoices.delete" && p !== "accounting.settings") } as any;
+const empB = { id: 9612, ownerUserId: U, ownerScopeId: null, role: "employee", permissions: PERMS.filter((p) => p !== "invoices.delete" && p !== "accounting.settings") } as any;
 const err = (code: string, status?: number) => (e: any) => {
   const body = e?.getResponse?.();
   if (status && e?.getStatus?.() !== status) return false;

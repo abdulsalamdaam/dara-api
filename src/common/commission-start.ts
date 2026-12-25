@@ -1,10 +1,9 @@
 /**
  * When commission starts for an account (plan transitions, D1).
  *
- * An account that moves from a plan without accounting (عقاري) to one with it
- * (المكاتب / الشركات) starts charging commission on the day it upgraded:
- * `account_plan_changes.commission_from` of the latest change that GAINED the
- * `accounting` feature. Rent DUE before that date never generates a COM-,
+ * An account that moves from عقاري to an office plan (المكاتب / الشركات) starts charging commission on the day it upgraded:
+ * `account_plan_changes.commission_from` of the latest change that moved it
+ * onto an office plan (plan-features.ts OFFICE_FEATURE). Rent DUE before that date never generates a COM-,
  * whatever date its invoice is issued (billed basis), and the collected-basis
  * run counts nothing before the month of that date.
  *
@@ -28,7 +27,7 @@ export async function commissionFrom(q: Sql, scope: number): Promise<string | nu
   const [r] = await q.rows(
     `select to_char(commission_from, 'YYYY-MM-DD') as d from account_plan_changes
       where account_user_id = $1 and direction = 'upgrade'
-        and to_features ? 'accounting' and not (from_features ? 'accounting')
+        and to_features ? 'advanced_reports' and not (from_features ? 'advanced_reports')
       order by created_at desc, id desc limit 1`,
     [scope],
   );

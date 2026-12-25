@@ -4,6 +4,7 @@ import { IsIn, IsInt, IsOptional, IsString, MinLength } from "class-validator";
 import { Throttle } from "@nestjs/throttler";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { contractsTable, contractUnitsTable, paymentsTable, paymentCollectionsTable, simpleInvoicesTable, deedsTable, unitsTable, propertiesTable, maintenanceRequestsTable, tenantsTable, companiesTable, usersTable } from "@dara/database";
+import { tenantContractsWhere } from "../../common/tenant-contracts";
 import { attachLookupLabels } from "../../common/lookups-resolve";
 import { invoiceQrSvg } from "../../common/zatca-qr";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
@@ -117,7 +118,7 @@ export class TenantPortalController {
       // agencies, or a duplicated import — and matching on phone alone handed
       // that tenant every contract on every account sharing the number, with
       // the other landlords' names, national IDs and deed links attached.
-      .where(and(eq(contractsTable.userId, t.userId), eq(contractsTable.tenantPhone, t.phone)))
+      .where(tenantContractsWhere(t))
       .orderBy(desc(contractsTable.createdAt));
 
     // A contract can span many units — fetch them via contract_units and
@@ -241,7 +242,7 @@ export class TenantPortalController {
       })
       .from(paymentsTable)
       .innerJoin(contractsTable, eq(paymentsTable.contractId, contractsTable.id))
-      .where(and(eq(contractsTable.userId, t.userId), eq(contractsTable.tenantPhone, t.phone)))
+      .where(tenantContractsWhere(t))
       .orderBy(paymentsTable.dueDate);
 
     // Attach the receipt(s) recorded against each installment — receipt number,
@@ -289,7 +290,7 @@ export class TenantPortalController {
     const [t] = await this.db.select().from(tenantsTable).where(eq(tenantsTable.id, tenant.id));
     if (!t || !t.phone) return [];
     const myContracts = await this.db.select({ id: contractsTable.id }).from(contractsTable)
-      .where(and(eq(contractsTable.userId, t.userId), eq(contractsTable.tenantPhone, t.phone)));
+      .where(tenantContractsWhere(t));
     const cids = myContracts.map((c) => c.id);
     const scope = cids.length
       ? or(eq(simpleInvoicesTable.tenantId, t.id), inArray(simpleInvoicesTable.contractId, cids))
@@ -397,7 +398,7 @@ export class TenantPortalController {
     const [contract] = await this.db
       .select({ id: contractsTable.id, userId: contractsTable.userId })
       .from(contractsTable)
-      .where(and(eq(contractsTable.id, body.contractId), eq(contractsTable.userId, t.userId), eq(contractsTable.tenantPhone, t.phone)));
+      .where(and(eq(contractsTable.id, body.contractId), tenantContractsWhere(t)));
 
     if (!contract) throw new NotFoundException("العقد غير موجود");
 

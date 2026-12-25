@@ -61,6 +61,18 @@ export class StatementsService {
     return r.rows.map((x: any) => x.id);
   }
 
+  /**
+   * The lines of one party. A tenant's lines include those posted before their
+   * lease was linked to a tenant record (the lease held a name only, so
+   * `tenant_id` is null; posted lines are immutable): they are found through
+   * the lease, so the statement agrees with receivables aging.
+   */
+  private static partyWhere(dim: "tenant_id" | "owner_id"): string {
+    if (dim === "owner_id") return "l.owner_id = $3";
+    return `(l.tenant_id = $3 or (l.tenant_id is null and exists (
+              select 1 from contracts pc where pc.id = l.contract_id and pc.user_id = l.user_id and pc.tenant_id = $3)))`;
+  }
+
   /** Per-entry movements on `accts` for the dimension column = id, in [from, to]. */
   private async movements(scope: number, accts: number[], dim: "tenant_id" | "owner_id", id: number, from: string, to: string, contractId?: number): Promise<Movement[]> {
     const p: unknown[] = [scope, accts, id, from, to];
@@ -78,7 +90,7 @@ export class StatementsService {
               min(l.property_id) as "propertyId", min(l.unit_id) as "unitId", min(l.tenant_id) as "tenantId"
          from journal_lines l join journal_entries e on e.id = l.entry_id and e.user_id = l.user_id
          left join journal_entries r on r.id = e.reversal_of and r.user_id = e.user_id
-        where l.user_id = $1 and l.account_id = any($2::int[]) and l.${dim} = $3 and l.entry_date between $4::date and $5::date${extra}
+        where l.user_id = $1 and l.account_id = any($2::int[]) and ${StatementsService.partyWhere(dim)} and l.entry_date between $4::date and $5::date${extra}
         group by e.id, r.payload order by e.entry_date, e.id`, p);
     return r.rows.map((x: any) => ({ ...x, debit: h(x.debit), credit: h(x.credit) }));
   }
@@ -92,7 +104,7 @@ export class StatementsService {
     }
     const r = await this.pool.query(
       `select coalesce(sum(l.debit - l.credit), 0)::text as net from journal_lines l
-        where l.user_id = $1 and l.account_id = any($2::int[]) and l.${dim} = $3 and l.entry_date ${inclusive ? "<=" : "<"} $4::date${extra}`, p);
+        where l.user_id = $1 and l.account_id = any($2::int[]) and ${StatementsService.partyWhere(dim)} and l.entry_date ${inclusive ? "<=" : "<"} $4::date${extra}`, p);
     return h(r.rows[0].net);
   }
 

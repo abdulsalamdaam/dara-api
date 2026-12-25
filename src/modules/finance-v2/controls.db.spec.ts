@@ -29,9 +29,9 @@ const U_O = 7605; // owner mode
 const U_R = 7606; // R16 round 5: rent in the cash box, commission and cleaning charged to the landlord
 const ASOF = "2026-03-31";
 
-const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write"];
+const ALL = ["reports.view", "payments.view", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "invoices.delete", "payments.write", "accounting.view", "accounting.write", "accounting.approve", "accounting.settings"];
 const holder = (id: number) => ({ id, ownerUserId: null, ownerScopeId: null, role: "user", permissions: ALL }) as any;
-const clerk = (id: number, scope: number) => ({ id, ownerUserId: scope, ownerScopeId: null, role: "employee", permissions: ["reports.view", "payments.view"] }) as any;
+const clerk = (id: number, scope: number) => ({ id, ownerUserId: scope, ownerScopeId: null, role: "employee", permissions: ["reports.view", "payments.view", "accounting.view"] }) as any;
 const err = (code: string, status?: number) => (e: any) => {
   const body = e?.getResponse?.();
   assert.equal(body?.error, code, JSON.stringify(body));

@@ -26,7 +26,7 @@ const lastOf = (monthsFromNow: number) => {
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
 };
-const approver = { ...userOf(U), permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve"] };
+const approver = { ...userOf(U), permissions: ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "accounting.view", "accounting.write", "accounting.approve"] };
 
 interface Fx {
   s: Seed;

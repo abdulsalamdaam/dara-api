@@ -91,7 +91,7 @@ describe("FinanceFlagService (DESIGN §1.2)", () => {
   });
 
   describe("plan gate (common/plan-features.ts): effective = stored flag && plan has accounting", () => {
-    for (const plan of ["basic", "tenant"]) {
+    for (const plan of ["tenant"]) {
       it(`${plan}: stored flag on reads off, the stored value is still reported`, async () => {
         const f = new FinanceFlagService(fakePool(() => ({ on: true, mode: "manager", started: new Date(0), plan })).pool);
         const s = await f.state(1);
@@ -112,7 +112,7 @@ describe("FinanceFlagService (DESIGN §1.2)", () => {
       });
     }
     it("no settings row on a locked plan: off, and planLocked says why the upgrade matters", async () => {
-      const f = new FinanceFlagService(fakePool(() => ({ on: null, mode: null, started: null, plan: "basic" })).pool);
+      const f = new FinanceFlagService(fakePool(() => ({ on: null, mode: null, started: null, plan: "tenant" })).pool);
       assert.deepEqual(await f.state(1), { on: false, mode: null, ledgerStartedAt: null, flagOn: false, planLocked: true });
     });
     it("a downgrade then an upgrade restores the stored flag (it is never written), within the cache TTL", async () => {
@@ -122,7 +122,7 @@ describe("FinanceFlagService (DESIGN §1.2)", () => {
       let t = 0;
       f.now = () => t;
       assert.equal(await f.isOn(2), true);
-      plan = "basic";
+      plan = "tenant";
       t = 16_000;
       assert.equal(await f.isOn(2), false);
       plan = "professional";
@@ -132,14 +132,15 @@ describe("FinanceFlagService (DESIGN §1.2)", () => {
     it("fv2PlanEntitledSql excludes exactly the plan keys without accounting; a null plan stays entitled", () => {
       const sql = fv2PlanEntitledSql("s.account_user_id");
       assert.match(sql, /pu\.id = s\.account_user_id/);
-      assert.match(sql, /not in \('basic', 'tenant'\) or /);
+      assert.match(sql, /not in \('tenant'\)/);
       assert.match(sql, /coalesce\(/);
       for (const k of ["professional", "enterprise", "broker"]) assert.ok(!sql.includes(`'${k}'`), k);
     });
-    it("fv2PlanEntitledSql: an عقاري account is entitled only with the admin accounting grant", () => {
-      const sql = fv2PlanEntitledSql("s.account_user_id");
-      assert.match(sql, /in \('basic'\) and exists \(select 1 from account_limit_overrides alo/);
-      assert.match(sql, /alo\.account_id = s\.account_user_id and alo\.limit_key = 'accounting\.enabled' and alo\.value = 1/);
+    it("عقاري includes accounting: a stored flag on reads on without any grant", async () => {
+      const f = new FinanceFlagService(fakePool(() => ({ on: true, mode: "owner", started: null, plan: "basic", granted: false })).pool);
+      const s = await f.state(1);
+      assert.equal(s.on, true);
+      assert.equal(s.planLocked, false);
     });
     it("basic with the admin accounting grant: stored flag on reads on", async () => {
       const f = new FinanceFlagService(fakePool(() => ({ on: true, mode: "owner", started: null, plan: "basic", granted: true })).pool);

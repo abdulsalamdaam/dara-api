@@ -8,12 +8,12 @@ import {
 } from "./plan-features";
 
 describe("plan features (pricing table → enforcement)", () => {
-  it("tenant and basic (عقاري) unlock nothing", () => {
+  it("tenant unlocks nothing; basic (عقاري) unlocks accounting only", () => {
     assert.deepEqual(planFeatures("tenant"), []);
-    assert.deepEqual(planFeatures("basic"), []);
+    assert.deepEqual(planFeatures("basic"), ["accounting"]);
     for (const f of PLAN_FEATURE_KEYS) {
       assert.equal(planHasFeature("tenant", f), false);
-      assert.equal(planHasFeature("basic", f), false);
+      assert.equal(planHasFeature("basic", f), f === "accounting");
     }
   });
 
@@ -49,7 +49,7 @@ describe("plan features (pricing table → enforcement)", () => {
   });
 
   it("planKeysWithout lists stored keys (incl. legacy aliases) that lack the feature", () => {
-    assert.deepEqual(planKeysWithout("accounting"), ["basic", "tenant"]);
+    assert.deepEqual(planKeysWithout("accounting"), ["tenant"]);
   });
 
   it("the 403 body", () => {
@@ -68,20 +68,19 @@ describe("plan features (pricing table → enforcement)", () => {
 });
 
 describe("accounting on request (admin grant)", () => {
-  it("is grantable on عقاري only", () => {
-    assert.equal(planAccountingGrantable("basic"), true);
-    for (const p of ["tenant", "professional", "enterprise", "broker", null]) assert.equal(planAccountingGrantable(p), false, String(p));
-    assert.deepEqual(planKeysAccountingGrantable(), ["basic"]);
+  it("no plan is grantable now: عقاري includes accounting", () => {
+    for (const p of ["basic", "tenant", "professional", "enterprise", "broker", null]) assert.equal(planAccountingGrantable(p), false, String(p));
+    assert.deepEqual(planKeysAccountingGrantable(), []);
   });
 
-  it("a grant on عقاري adds accounting and nothing else", () => {
+  it("an old grant on عقاري changes nothing", () => {
     assert.deepEqual(planFeatures("basic", true), ["accounting"]);
     assert.equal(planHasFeature("basic", "accounting", true), true);
     assert.equal(planHasFeature("basic", "advanced_reports", true), false);
     assert.equal(planHasFeature("basic", "rental_offers", true), false);
   });
 
-  it("a grant never brings commission (that stays an Offices/Companies activity)", () => {
+  it("عقاري never has commission (that stays an Offices/Companies activity)", () => {
     assert.equal(planAllowsCommission("basic"), false);
   });
 

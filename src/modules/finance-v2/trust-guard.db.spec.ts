@@ -30,7 +30,7 @@ const lastOf = (monthsFromNow: number) => {
   d.setUTCDate(0);
   return d.toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "contracts.delete"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "contracts.view", "contracts.write", "contracts.delete", "accounting.view", "accounting.write", "accounting.approve"];
 const userFor = (id: number) => ({ ...userOf(id), permissions: PERMS });
 
 async function drain(env: LegacyEnv, u: number) {
@@ -437,7 +437,7 @@ describe("fv2 manual journals: trust against an office account needs a reason or
     await enableV2(env, S, "manager");
     const role = async (perms: string[]) => Number((await env.q(`insert into roles (key, label_ar, label_en, permissions) values ('accountant', 'محاسب', 'Accountant', $1::jsonb) returning id`, [JSON.stringify(perms)]))[0].id);
     const approver = await role(PERMS);
-    const clerk = await role(["reports.view", "invoices.view", "invoices.write", "expenses.write"]);
+    const clerk = await role(["reports.view", "invoices.view", "invoices.write", "expenses.write", "accounting.view", "accounting.write"]);
     await env.q(`insert into users (id, email, password_hash, name, owner_user_id, role_id) values ($1, $2, 'x', 'Synthetic Accountant', $3, $4)`, [E, `fv2-emp-${E}@example.test`, M, approver]);
     await env.q(`insert into users (id, email, password_hash, name, owner_user_id, role_id) values ($1, $2, 'x', 'Synthetic Clerk', $3, $4)`, [X, `fv2-emp-${X}@example.test`, S, clerk]);
     const periods = new PeriodsService(env.t.pool);

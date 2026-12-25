@@ -11,6 +11,7 @@ import {
   paymentConfirmationsTable, paymentsTable, contractsTable, contractUnitsTable,
   tenantsTable, unitsTable, propertiesTable, notificationsTable, simpleInvoicesTable,
 } from "@dara/database";
+import { tenantContractsWhere } from "../../common/tenant-contracts";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import type { AuthUser } from "../../common/guards/jwt-auth.guard";
@@ -142,7 +143,7 @@ export class TenantPaymentConfirmationsController {
     const [t] = await this.db.select().from(tenantsTable).where(eq(tenantsTable.id, tenant.id));
     if (!t || !t.phone) throw new BadRequestException("رقم الجوال غير مسجّل");
 
-    // The payment must belong to a contract leased to this tenant (phone match).
+    // The payment must belong to a contract leased to this tenant.
     const [payment] = await this.db
       .select({
         id: paymentsTable.id,
@@ -155,7 +156,7 @@ export class TenantPaymentConfirmationsController {
       .innerJoin(contractsTable, eq(paymentsTable.contractId, contractsTable.id))
       .where(and(
         eq(paymentsTable.id, paymentId),
-        eq(contractsTable.tenantPhone, t.phone),
+        tenantContractsWhere(t),
         isNull(paymentsTable.deletedAt),
       ));
     if (!payment) throw new NotFoundException("الدفعة غير موجودة");

@@ -1,3 +1,4 @@
+import { planIsOwnProperty } from "../../common/plan-features";
 import { ConflictException, Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
 import { FV2_POOL, withTx, type Fv2Client, type Fv2Pool } from "./db";
 import { FinanceFlagService, fv2PlanEntitledSql } from "./flag.service";
@@ -86,7 +87,8 @@ export class ModeMigrationService implements OnModuleInit, OnModuleDestroy {
   /** Is a migration needed (Owner mode, accounting on, plan entitled)? Read only. */
   async needed(acct: number, q: Pick<Fv2Client, "query"> | Fv2Pool = this.pool): Promise<{ needed: boolean; why: string }> {
     const [s] = (await q.query(
-      `select fs.accounting_mode as mode, fs.finance_v2_enabled as enabled, ${fv2PlanEntitledSql("fs.account_user_id")} as entitled
+      `select fs.accounting_mode as mode, fs.finance_v2_enabled as enabled, ${fv2PlanEntitledSql("fs.account_user_id")} as entitled,
+              coalesce((select pu.package_plan from users pu where pu.id = fs.account_user_id), '') as plan
          from finance_settings fs where fs.account_user_id = $1`,
       [acct],
     )).rows;
@@ -94,6 +96,8 @@ export class ModeMigrationService implements OnModuleInit, OnModuleDestroy {
     if (s.mode !== "owner") return { needed: false, why: `the ledger is already in ${s.mode ?? "no"} mode` };
     if (!s.enabled) return { needed: false, why: "accounting is switched off for this account" };
     if (!s.entitled) return { needed: false, why: "the plan does not include accounting" };
+    // عقاري keeps its Owner-mode books: Manager mode is for an office holding other landlords' money.
+    if (planIsOwnProperty(s.plan)) return { needed: false, why: "the plan is for the account's own property" };
     return { needed: true, why: "" };
   }
 
@@ -108,7 +112,7 @@ export class ModeMigrationService implements OnModuleInit, OnModuleDestroy {
     if (!ok) return null;
     const [r] = (await this.pool.query(
       `select id from account_plan_changes
-        where account_user_id = $1 and direction = 'upgrade' and to_features ? 'accounting' and not (from_features ? 'accounting')
+        where account_user_id = $1 and direction = 'upgrade' and to_features ? 'advanced_reports' and not (from_features ? 'advanced_reports')
           and status in ('pending','failed') and created_at > now() - interval '7 days'
         order by created_at desc, id desc limit 1`,
       [acct],

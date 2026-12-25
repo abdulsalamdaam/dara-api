@@ -23,7 +23,7 @@ const addDays = (iso: string, n: number) => {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write", "accounting.view"];
 const userFor = (u: number) => ({ ...userOf(u), permissions: PERMS });
 
 describe("fv2 C-1: Collections shows the document each collection paid", { skip: fv2DbSkip }, () => {

@@ -25,7 +25,7 @@ const firstOf = (monthsFromNow: number) => {
   const [y, m] = today.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1 + monthsFromNow, 1)).toISOString().slice(0, 10);
 };
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "contracts.view", "contracts.write", "accounting.view"];
 const userFor = (u: number) => ({ ...userOf(u), permissions: PERMS });
 const customer = { name: "Synthetic Customer Y", type: "individual", email: "1000071011@example.test", phone: "0500000009", idNumber: "1000071011" };
 
@@ -66,8 +66,8 @@ describe("finance v2 catch-up: documents issued while accounting was off reach t
       new FinanceSetupService(new ChartService(env.t.pool), periods));
     auto = new FinanceV2AutoProvisionService(env.t.pool, env.flag, env.setup, backfill);
 
-    // ── The plan stops including accounting (an Aqari-like plan): effectively off, the stored flag untouched ──
-    await setPlan("basic");
+    // ── The plan stops including accounting (the tenant plan): effectively off, the stored flag untouched ──
+    await setPlan("tenant");
     assert.equal(await env.flag.isOn(P), false);
     const u = userFor(P);
     const inv: any = await env.billing.create(u, {
@@ -182,7 +182,7 @@ describe("finance v2 catch-up: documents issued while accounting was off reach t
   });
 
   it("an admin can catch up a plan-locked account; nothing happens on a ledger that never started", async () => {
-    await setPlan("basic");
+    await setPlan("tenant");
     assert.equal((await auto.catchUp(P, "admin", { dryRun: true, actorUserId: 1 })).outcome, "up_to_date");
     await setPlan("professional");
     await q(`insert into users (id, email, password_hash, name, user_type) values (7102, 'p2@example.test', 'x', 'Synthetic', 'company')`);

@@ -29,7 +29,7 @@ import { DepreciationJobService } from "./depreciation-job.service";
  */
 const U = 5801;
 const OTHER = 5802;
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "accounting.view", "accounting.write", "accounting.approve"];
 const user = { id: U, ownerUserId: null, ownerScopeId: null, email: "fv2-spec-5801@example.test", role: "user", permissions: PERMS } as any;
 
 async function drain(env: LegacyEnv, u = U) {

@@ -32,7 +32,7 @@ import { riyadhToday } from "../dates";
  */
 const U = 5601;
 const OTHER = 5602;
-const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve"];
+const PERMS = ["reports.view", "payments.view", "payments.write", "invoices.view", "invoices.write", "expenses.write", "expenses.approve", "accounting.view", "accounting.write", "accounting.approve"];
 const user = { id: U, ownerUserId: null, ownerScopeId: null, email: "fv2-spec-5601@example.test", role: "user", permissions: PERMS } as any;
 const AS_OF = "2026-09-27";
 

@@ -300,13 +300,13 @@ describe("plan transitions (real Postgres)", { skip: fv2DbSkip }, () => {
     await post(env, T14);
     const p = await svc.preview(T14, "basic", "customer");
     assert.equal(p.direction, "downgrade");
-    assert.deepEqual(p.features.lost.sort(), ["accounting", "advanced_reports", "rental_offers"]);
+    assert.deepEqual(p.features.lost.sort(), ["advanced_reports", "rental_offers"]);
     assert.equal(p.allowed, false);
     assert.equal(p.code, "DOWNGRADE_NEEDS_SUPPORT");
     assert.ok(p.reasons.includes("third_party_landlords"));
     assert.ok(p.clientMoney && Number(p.clientMoney.trust) > 0, JSON.stringify(p.clientMoney));
     assert.equal(p.accounting.before, "on");
-    assert.equal(p.accounting.after, "locked");
+    assert.equal(p.accounting.after, "on", "عقاري includes accounting");
     assert.equal(p.limits.landlords.limitAfter, 1);
     assert.equal(p.limits.landlords.over, true);
 
@@ -334,7 +334,7 @@ describe("plan transitions (real Postgres)", { skip: fv2DbSkip }, () => {
     assert.ok(Number(snap.detail?.trust) > 0);
     assert.equal(r.status, "done");
     const st = await env.flag.state(T14);
-    assert.equal(st.planLocked, true, "accounting is plan-locked, the ledger is kept");
+    assert.equal(st.planLocked, false, "عقاري includes accounting: the ledger stays open");
     assert.ok((await n(env, `select count(*)::int n from journal_entries where user_id = $1`, [T14])) > 0);
 
     // T16: re-upgrade — a new change row, mode unchanged.
