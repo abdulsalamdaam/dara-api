@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "../../../db/src/schema";
 import { fv2DbSkip, withDb, type TestDb } from "../finance-v2/__tests__/with-db";
 import { LimitsBillingService } from "../limits/limits-billing.service";
+import { MeLimitsController } from "../limits/me-limits.controller";
 import { SubscriptionController, SubscriptionWebhookController } from "../subscription/subscription.module";
 import { CampaignSeedService } from "./campaign-seed.service";
 import { AdminCampaignController, MeCampaignController, PublicCampaignController } from "./campaign.controllers";
@@ -270,6 +271,17 @@ describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: f
     assert.equal(await pointsBalance(db, A), 0);
     const view: any = await me.points(u(A));
     assert.deepEqual(view.ledger.map((l: any) => l.kind), ["refund", "consume", "consume", "purchase"]);
+  });
+
+  it("points: a pack opened for a bank receipt can still be paid by card", async () => {
+    const [pack] = await q(`select id from point_packs order by points limit 1`);
+    const r: any = await me.purchase(u(A), { packId: pack.id, method: "bank", acceptLegal: await ids("points") });
+    assert.equal(r.url, null);
+    const limits = new MeLimitsController(db, {} as any, (me as any).billing);
+    assert.ok((await limits.pay(u(A), String(r.addonId))).url);
+    await settle([...invoicesAt.keys()].at(-1)!);
+    assert.equal(await pointsBalance(db, A), 100);
+    await assert.rejects(limits.pay(u(B), String(r.addonId)), /not found/i, "another account cannot pay it");
   });
 
   it("a price change does not touch what was already bought", async () => {

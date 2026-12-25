@@ -1,3 +1,4 @@
+import { POINTS_ADDON_KEY } from "../campaign/points";
 import {
   BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Optional, Param, Post, UseGuards,
 } from "@nestjs/common";
@@ -104,7 +105,8 @@ export class MeLimitsController {
     if (!Number.isInteger(addonId) || addonId <= 0) throw new BadRequestException("invalid add-on id");
     const [addon] = await this.db.select().from(accountLimitAddonsTable)
       .where(and(eq(accountLimitAddonsTable.id, addonId), eq(accountLimitAddonsTable.accountId, accountId))).limit(1);
-    if (!addon || addon.source === "self_serve") throw new NotFoundException("Add-on not found");
+    // A points pack is bought by the customer (self_serve), then paid here or by bank receipt.
+    if (!addon || (addon.source === "self_serve" && addon.limitKey !== POINTS_ADDON_KEY)) throw new NotFoundException("Add-on not found");
     if (addon.status !== "offered" && addon.status !== "pending_payment") {
       throw new BadRequestException(`هذه الإضافة ليست بانتظار الدفع · Add-on is ${addon.status}`);
     }
