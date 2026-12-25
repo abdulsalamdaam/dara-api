@@ -39,8 +39,8 @@ export class CampaignSeedService implements OnApplicationBootstrap {
       if (await empty("promotions")) {
         await tx.insert(promotionsTable).values({
           key: "second-year-free", nameAr: "السنة الثانية مجاناً", nameEn: "Second year free",
-          summaryAr: "ادفع اشتراك سنة واحصل على 12 شهراً إضافية مجاناً على نفس الباقة. للعملاء الجدد.",
-          summaryEn: "Pay for one year and get 12 more months free on the same plan. For new customers.",
+          summaryAr: "ادفع اشتراك سنة واحصل على 12 شهراً إضافية مجاناً على نفس الباقة. للعملاء الجدد. وأيضاً ضمان ذهبي لمدة 14 يوماً لاسترداد المبلغ بالكامل.",
+          summaryEn: "Pay for one year and get 12 more months free on the same plan. For new customers. Plus a 14-day golden guarantee: a full refund.",
           bonusMonths: 12, cycles: ["yearly"], newCustomersOnly: true, isActive: false,
         });
       }

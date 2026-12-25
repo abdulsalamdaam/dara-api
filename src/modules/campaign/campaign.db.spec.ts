@@ -218,6 +218,15 @@ describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: f
     assert.equal((await myRefunds(db, A)).eligible.length, 0, "nor a second guarantee");
   });
 
+  it("points: switched off, their policy is hidden with them", async () => {
+    await q(`update app_settings set value = jsonb_set(value, '{enabled}', 'false') where key = 'points_policy'`);
+    try {
+      assert.ok(!(await currentLegal(db)).some((d) => d.key === "points"));
+      assert.equal((await pendingLegal(db, null, ["points"])).length, 0);
+    } finally { await q(`update app_settings set value = jsonb_set(value, '{enabled}', 'true') where key = 'points_policy'`); }
+    assert.ok((await currentLegal(db)).some((d) => d.key === "points"));
+  });
+
   it("points: hold, release on failure, settle on success, never below zero", async () => {
     await creditPoints(db, { userId: A, points: 15, kind: "grant" });
     const h = await holdPoints(db, { userId: A, serviceKey: "ejar_lookup", ref: "1" });

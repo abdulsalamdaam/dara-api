@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { legalConsentsTable, legalVersionsTable, type LegalContext } from "@dara/database";
 import type { Drizzle } from "../../database/database.module";
+import { pointsPolicy } from "./points";
 
 /**
  * Legal documents and consent.
@@ -28,7 +29,9 @@ interface CurrentRow extends LegalRef { required_version: number }
 /** An employee signs up through their employer: they accept the terms and privacy only. */
 const EMPLOYEE_DOCS = new Set(["terms", "privacy"]);
 
+/** While points are switched off nobody sees their policy either. The admin console reads the tables and still lists it. */
 async function current(db: Drizzle, now: Date): Promise<CurrentRow[]> {
+  const { enabled: pointsOn } = await pointsPolicy(db);
   const r: any = await db.execute(sql`
     select d.key, d.consent_at as "consentAt", v.id as "versionId", v.version, v.title_ar as "titleAr", v.title_en as "titleEn",
            v.effective_at as "effectiveAt",
@@ -38,7 +41,7 @@ async function current(db: Drizzle, now: Date): Promise<CurrentRow[]> {
       join lateral (select * from legal_document_versions x
                      where x.document_key = d.key and x.status = 'published' and x.effective_at <= ${now}
                      order by x.version desc limit 1) v on true
-     where d.is_active order by d.sort, d.key`);
+     where d.is_active and (d.key <> 'points' or ${pointsOn}) order by d.sort, d.key`);
   return (r.rows ?? r).map((x: any) => ({ ...x, required_version: Number(x.required_version ?? x.version), effectiveAt: x.effectiveAt ? new Date(x.effectiveAt).toISOString() : null }));
 }
 
