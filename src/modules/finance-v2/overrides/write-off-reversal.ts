@@ -72,10 +72,11 @@ export async function reverseWriteOffForNote(
   if (x.reverse <= 0) return none;
   if (!opts.ask) {
     const [total, off, rev, max] = [toHalalas(note.total), x.writtenOff, x.reverse, toHalalas(note.total) - x.reverse].map(fromHalalas);
+    const lower = toHalalas(max) > 0;
     throw new ConflictException({
       error: "FINANCE_V2_CREDIT_ON_WRITTEN_OFF",
-      message: `الإشعار ${total} ر.س يقع منه ${rev} ر.س على إيجار مشطوب. اعكس ${rev} من الشطب أولاً، أو خفّض الإشعار إلى ${max} كحد أقصى · `
-        + `${rev} SAR of this ${total} SAR credit note falls on rent already written off. Reverse ${rev} of the write-off first, or lower the note to ${max} at most`,
+      message: `الإشعار ${total} ر.س يقع منه ${rev} ر.س على إيجار مشطوب. اعكس ${rev} من الشطب أولاً${lower ? `، أو خفّض الإشعار إلى ${max} كحد أقصى` : ""} · `
+        + `${rev} SAR of this ${total} SAR credit note falls on rent already written off. Reverse ${rev} of the write-off first${lower ? `, or lower the note to ${max} at most` : ""}`,
       writtenOff: off, reverse: rev, writtenOffAfter: fromHalalas(x.writtenOff - x.reverse), creditTotal: total, maxWithoutReversal: max, canReverse: opts.canApprove,
     });
   }
