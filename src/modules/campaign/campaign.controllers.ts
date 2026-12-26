@@ -5,7 +5,7 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
 import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import {
-  accountLimitAddonsTable, legalConsentsTable, legalDocumentsTable, legalVersionsTable, pointLedgerTable, pointPacksTable, pointServicesTable,
+  legalConsentsTable, legalDocumentsTable, legalVersionsTable,
   promotionRedemptionsTable, promotionsTable, usersTable, type LegalContext,
 } from "@dara/database";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
@@ -17,18 +17,15 @@ import { PERMISSIONS } from "../../common/permissions";
 import { scopeId } from "../../common/scope";
 import { clientIp, clientUserAgent } from "../../common/client-ip";
 import { isBillingCycle, isPackagePlan, PURCHASABLE_CYCLES } from "../../common/packages";
-import { amountInclVat } from "../../common/addon-catalog";
-import { AppLogService } from "../../common/logging/app-log.service";
 import { EmailService } from "../email/email.service";
-import { LIMITS_BILLING_PORT, type LimitsBillingPort } from "../limits/limits-billing.port";
-import { assertLegalAccepted, currentLegal, pendingLegal, recordConsents, requireLegal } from "./legal";
+import { assertLegalAccepted, currentLegal, pendingLegal, recordConsents } from "./legal";
 import { offerView, runningPromotions } from "./promotions";
 import {
-  coercePointsPolicy, creditPoints, deductPoints, pointsBalance, pointsPolicy, POINTS_ADDON_KEY, POINTS_POLICY_KEY, writeSetting,
+  writeSetting,
 } from "./points";
 import { coerceRefundPolicy, decideRefund, listRefunds, myRefunds, refundPolicy, REFUND_POLICY_KEY, requestRefund } from "./refunds";
 
-const CONTEXTS: LegalContext[] = ["signup", "purchase", "promo", "points"];
+const CONTEXTS: LegalContext[] = ["signup", "purchase", "promo"];
 const STAFF = new Set(["super_admin", "admin", "admin_viewer"]);
 const text = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
 const need = (v: unknown, max: number, what: string) => { const s = text(v, max); if (!s) throw new BadRequestException(`${what}: مطلوب · required`); return s; };
@@ -90,12 +87,10 @@ export class PublicCampaignController {
 export class MeCampaignController {
   constructor(
     @Inject(DRIZZLE) private readonly db: Drizzle,
-    @Inject(LIMITS_BILLING_PORT) private readonly billing: LimitsBillingPort,
     private readonly email: EmailService,
-    private readonly appLog: AppLogService,
   ) {}
 
-  /** What this user has to accept before going on. `for` = signup (default) | purchase | promo | points. */
+  /** What this user has to accept before going on. `for` = signup (default) | purchase | promo. */
   @Get("legal/pending")
   async pending(@CurrentUser() user: AuthUser, @Query("for") raw?: string) {
     if (STAFF.has(user.role)) return { documents: [] };
@@ -123,68 +118,6 @@ export class MeCampaignController {
       titleAr: legalVersionsTable.titleAr, titleEn: legalVersionsTable.titleEn,
     }).from(legalConsentsTable).innerJoin(legalVersionsTable, eq(legalVersionsTable.id, legalConsentsTable.versionId))
       .where(eq(legalConsentsTable.userId, user.id)).orderBy(desc(legalConsentsTable.acceptedAt));
-  }
-
-  /* Points */
-
-  @Get("points")
-  @RequirePermissions(PERMISSIONS.SUBSCRIPTION_MANAGE)
-  async points(@CurrentUser() user: AuthUser) {
-    const accountId = scopeId(user);
-    const policy = await pointsPolicy(this.db);
-    if (!policy.enabled) return { enabled: false as const };
-    const [balance, services, packs, ledger, expiring] = await Promise.all([
-      pointsBalance(this.db, accountId),
-      this.db.select().from(pointServicesTable).where(eq(pointServicesTable.isActive, true)).orderBy(asc(pointServicesTable.sort)),
-      this.db.select().from(pointPacksTable).where(eq(pointPacksTable.isActive, true)).orderBy(asc(pointPacksTable.sort), asc(pointPacksTable.points)),
-      this.ledger(accountId, 200),
-      this.db.execute(sql`select expires_at as "expiresAt", sum(remaining)::int as points from point_lots
-                           where user_id = ${accountId} and remaining > 0 and expires_at is not null group by 1 order by 1 limit 1`),
-    ]);
-    return {
-      enabled: true as const, balance, policy, ledger,
-      nextExpiry: ((expiring as any).rows ?? expiring)[0] ?? null,
-      services, packs: packs.map((p) => ({ ...p, priceSar: Number(p.priceSar), total: amountInclVat(Number(p.priceSar)) })),
-    };
-  }
-
-  /**
-   * Buy a pack. It is paid like any add-on: the returned `url` is the hosted
-   * checkout, or with `method: "bank"` the add-on id the receipt is uploaded
-   * for. The points arrive when the payment is confirmed.
-   */
-  @Post("points/purchase")
-  @RequirePermissions(PERMISSIONS.SUBSCRIPTION_MANAGE)
-  async purchase(@CurrentUser() user: AuthUser, @Body() body: any) {
-    if (user.ownerUserId) throw new ForbiddenException("صلاحية الدفع لصاحب الحساب فقط · Only the account holder can pay");
-    if (!(await pointsPolicy(this.db)).enabled) throw new BadRequestException("النقاط غير متاحة حالياً · Points are not available");
-    const [pack] = await this.db.select().from(pointPacksTable).where(and(eq(pointPacksTable.id, whole(body?.packId, 1, 2147483647, "packId")), eq(pointPacksTable.isActive, true)));
-    if (!pack) throw new NotFoundException("Pack not found");
-    await requireLegal(this.db, user.id, ["points"], body?.acceptLegal, "points");
-    const [addon] = await this.db.insert(accountLimitAddonsTable).values({
-      accountId: user.id, limitKey: POINTS_ADDON_KEY, quantity: pack.points, catalogKey: null, period: "one_off",
-      status: "pending_payment", activation: "on_payment", source: "self_serve", priceSar: pack.priceSar, acknowledgedAt: new Date(),
-    }).returning();
-    if (body?.method === "bank") return { addonId: addon!.id, url: null };
-    try {
-      const pay = await this.billing.createAddonPayment(addon!);
-      if (!pay.payUrl) throw new Error("no payment url");
-      await this.db.update(accountLimitAddonsTable).set({ paymentId: pay.paymentId }).where(eq(accountLimitAddonsTable.id, addon!.id));
-      return { addonId: addon!.id, url: pay.payUrl };
-    } catch (err) {
-      await this.db.update(accountLimitAddonsTable).set({ status: "cancelled" }).where(eq(accountLimitAddonsTable.id, addon!.id));
-      this.appLog.record({ level: "error", event: "points_checkout_failed", context: "Points", userId: user.id, message: "opening a points payment failed", error: err });
-      throw new BadRequestException("تعذّر فتح صفحة الدفع، حاول لاحقاً · Could not open the payment page, try again later");
-    }
-  }
-
-  private ledger(accountId: number, limit: number) {
-    return this.db.select({
-      id: pointLedgerTable.id, kind: pointLedgerTable.kind, delta: pointLedgerTable.delta, balanceAfter: pointLedgerTable.balanceAfter,
-      serviceKey: pointLedgerTable.serviceKey, serviceAr: pointServicesTable.nameAr, serviceEn: pointServicesTable.nameEn,
-      ref: pointLedgerTable.ref, note: pointLedgerTable.note, createdAt: pointLedgerTable.createdAt,
-    }).from(pointLedgerTable).leftJoin(pointServicesTable, eq(pointServicesTable.key, pointLedgerTable.serviceKey))
-      .where(eq(pointLedgerTable.userId, accountId)).orderBy(desc(pointLedgerTable.id)).limit(limit);
   }
 
   /* Refunds */
@@ -359,91 +292,6 @@ export class AdminCampaignController {
       plans: (Array.isArray(b?.plans) ? b.plans : []).filter((p: unknown) => isPackagePlan(p as string)), cycles,
       newCustomersOnly: b?.newCustomersOnly !== false, isActive: b?.isActive === true, startsAt, endsAt,
     };
-  }
-
-  /* Points */
-
-  @Get("points")
-  async points() {
-    const [policy, services, packs, totals] = await Promise.all([
-      pointsPolicy(this.db),
-      this.db.select().from(pointServicesTable).orderBy(asc(pointServicesTable.sort), asc(pointServicesTable.key)),
-      this.db.select().from(pointPacksTable).orderBy(asc(pointPacksTable.sort), asc(pointPacksTable.points)),
-      this.db.execute(sql`select kind, coalesce(sum(delta), 0)::int as points, count(*)::int as n from point_ledger group by kind`),
-    ]);
-    return { policy, services, packs: packs.map((p) => ({ ...p, priceSar: Number(p.priceSar), total: amountInclVat(Number(p.priceSar)) })), totals: (totals as any).rows ?? totals };
-  }
-
-  @Put("points/policy")
-  async setPointsPolicy(@Body() b: any) {
-    const v = coercePointsPolicy(b);
-    await writeSetting(this.db, POINTS_POLICY_KEY, v);
-    return v;
-  }
-
-  @Put("points/services/:key")
-  async saveService(@Param("key") key: string, @Body() b: any) {
-    if (!/^[a-z][a-z0-9_]{1,39}$/.test(key)) throw new BadRequestException("المعرّف: حروف إنجليزية صغيرة وأرقام و _ · key: lowercase letters, digits and _");
-    const v = {
-      nameAr: need(b?.nameAr, 120, "الاسم بالعربي"), nameEn: need(b?.nameEn, 120, "الاسم بالإنجليزي"),
-      descriptionAr: text(b?.descriptionAr, 400), descriptionEn: text(b?.descriptionEn, 400),
-      cost: whole(b?.cost, 1, 1_000_000, "التكلفة بالنقاط"), isActive: b?.isActive === true, sort: b?.sort == null ? 0 : whole(b.sort, 0, 1000, "sort"),
-    };
-    const [row] = await this.db.insert(pointServicesTable).values({ key, ...v }).onConflictDoUpdate({ target: pointServicesTable.key, set: { ...v, updatedAt: new Date() } }).returning();
-    return row;
-  }
-
-  @Post("points/packs")
-  async addPack(@Body() b: any) {
-    const [row] = await this.db.insert(pointPacksTable).values(this.packFields(b)).returning();
-    return row;
-  }
-
-  @Put("points/packs/:id")
-  async editPack(@Param("id") id: string, @Body() b: any) {
-    const [row] = await this.db.update(pointPacksTable).set(this.packFields(b)).where(eq(pointPacksTable.id, rowId(id))).returning();
-    if (!row) throw new NotFoundException("Pack not found");
-    return row;
-  }
-
-  private packFields(b: any) {
-    const price = Math.round(Number(b?.priceSar) * 100) / 100;
-    if (!(price > 0 && price <= 1_000_000)) throw new BadRequestException("السعر غير صالح · invalid price");
-    return {
-      nameAr: need(b?.nameAr, 120, "الاسم بالعربي"), nameEn: need(b?.nameEn, 120, "الاسم بالإنجليزي"),
-      points: whole(b?.points, 1, 10_000_000, "عدد النقاط"), priceSar: price.toFixed(2), isActive: b?.isActive === true,
-      sort: b?.sort == null ? 0 : whole(b.sort, 0, 1000, "sort"),
-    };
-  }
-
-  /** An account's wallet as support sees it. */
-  @Get("points/accounts/:id")
-  async account(@Param("id") id: string) {
-    const accountId = await this.customer(rowId(id));
-    const [balance, ledger] = await Promise.all([
-      pointsBalance(this.db, accountId),
-      this.db.select().from(pointLedgerTable).where(eq(pointLedgerTable.userId, accountId)).orderBy(desc(pointLedgerTable.id)).limit(200),
-    ]);
-    return { accountId, balance, ledger };
-  }
-
-  /** Give (+) or take off (−) points, with a reason. */
-  @Post("points/accounts/:id/adjust")
-  @HttpCode(200)
-  async adjust(@CurrentUser() admin: AuthUser, @Param("id") id: string, @Body() b: any) {
-    const accountId = await this.customer(rowId(id));
-    const points = whole(b?.points, -1_000_000, 1_000_000, "النقاط");
-    const note = need(b?.note, 500, "السبب");
-    if (!points) throw new BadRequestException("النقاط: لا تكون صفراً · points cannot be 0");
-    if (points > 0) await creditPoints(this.db, { userId: accountId, points, kind: "grant", note, actorId: admin.id });
-    else await deductPoints(this.db, { userId: accountId, points: -points, note, actorId: admin.id });
-    return { balance: await pointsBalance(this.db, accountId) };
-  }
-
-  private async customer(id: number): Promise<number> {
-    const [u] = await this.db.select({ id: usersTable.id, owner: usersTable.ownerUserId }).from(usersTable).where(eq(usersTable.id, id));
-    if (!u || u.owner != null) throw new NotFoundException("Account not found");
-    return u.id;
   }
 
   /* Refunds */

@@ -50,7 +50,12 @@ export async function writeSetting(db: Drizzle, key: string, value: unknown): Pr
   await db.insert(appSettingsTable).values({ key, value: value as never })
     .onConflictDoUpdate({ target: appSettingsTable.key, set: { value: value as never, updatedAt: sql`now()` } });
 }
-export const pointsPolicy = async (db: Drizzle) => coercePointsPolicy(await readSetting(db, POINTS_POLICY_KEY));
+/**
+ * PRODUCTION (main): the points service is not part of this release. It is off
+ * whatever app_settings says, its endpoints and policy page do not exist here,
+ * and nothing of it is seeded. It lives on master (staging) only.
+ */
+export const pointsPolicy = async (_db: Drizzle): Promise<PointsPolicy> => coercePointsPolicy(null);
 
 /** Run `fn` holding the account row, after returning stale holds and expiring old lots. */
 async function locked<T>(db: Drizzle, userId: number, fn: (tx: Drizzle) => Promise<T>, now = new Date()): Promise<T> {

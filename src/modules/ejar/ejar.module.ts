@@ -16,8 +16,7 @@ import { EjarLogService, type EjarLogFilter } from "./ejar.log.service";
 import { EjarPolicyService } from "./ejar.policy.service";
 import { computeEjarLocks, isLockEntity, type EjarLockEntity } from "./ejar.locks";
 import { DrizzleEjarLookupStore } from "./ejar.lookup.store";
-import { EJAR_LOOKUP_STORE, EJAR_POINTS, EjarLookupService } from "./ejar.lookup.service";
-import { EjarPoints } from "../campaign/ejar-points";
+import { EJAR_LOOKUP_STORE, EjarLookupService } from "./ejar.lookup.service";
 import { EJAR_IMPORT_RUNNER, EjarImportRunner, EjarImportService } from "./ejar.import.service";
 import { AdminEjarUsageController } from "./ejar.admin-usage.controller";
 
@@ -261,7 +260,6 @@ export class EjarController {
   providers: [
     EjarClientService, EjarLogService, EjarPolicyService,
     { provide: EJAR_LOOKUP_STORE, useClass: DrizzleEjarLookupStore },
-    { provide: EJAR_POINTS, useClass: EjarPoints },
     { provide: EJAR_IMPORT_RUNNER, useClass: EjarImportRunner },
     EjarLookupService, EjarImportService,
   ],

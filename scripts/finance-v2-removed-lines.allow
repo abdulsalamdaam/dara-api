@@ -40,3 +40,5 @@ src/modules/billing/billing.module.ts	9d456a27be3bf48c	accountant round 5 (13 De
 src/modules/billing/billing.module.ts	3f65d9d54e0cf277	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
 src/modules/billing/billing.module.ts	31bd570c66f6893d	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
 src/modules/billing/billing.module.ts	bc6de6a71a74ce9a	accountant round 5 (13 Dec 2026): receipt vouchers list counts part-collected invoices (effective receipt) and refunded deposit vouchers
+src/modules/ejar/ejar.module.ts	46f239d19420d456	production release: points are not shipped, so the lookup has no points provider
+src/modules/ejar/ejar.module.ts	3097163bfcbae348	production release: points are not shipped, so the lookup has no points provider

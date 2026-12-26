@@ -5,13 +5,11 @@ import { join } from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "../../../db/src/schema";
 import { fv2DbSkip, withDb, type TestDb } from "../finance-v2/__tests__/with-db";
-import { LimitsBillingService } from "../limits/limits-billing.service";
-import { MeLimitsController } from "../limits/me-limits.controller";
 import { SubscriptionController, SubscriptionWebhookController } from "../subscription/subscription.module";
 import { CampaignSeedService } from "./campaign-seed.service";
 import { AdminCampaignController, MeCampaignController, PublicCampaignController } from "./campaign.controllers";
 import { assertLegalAccepted, currentLegal, pendingLegal, recordConsents } from "./legal";
-import { creditPoints, holdPoints, pointsBalance, releasePoints, settlePoints } from "./points";
+import { pointsPolicy } from "./points";
 import { decideRefund, myRefunds, requestRefund } from "./refunds";
 
 /**
@@ -48,7 +46,7 @@ const rejects = async (p: Promise<unknown>, code: string) => {
 };
 const months = (a: Date, b: Date) => (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
 
-describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: fv2DbSkip }, () => {
+describe("campaign: legal, promotion, refund (real Postgres)", { skip: fv2DbSkip }, () => {
   let t: TestDb, db: any, pay: SubscriptionController, hook: SubscriptionWebhookController;
   let me: MeCampaignController, admin: AdminCampaignController, pub: PublicCampaignController;
   const env: Record<string, string | undefined> = {};
@@ -89,7 +87,7 @@ describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: f
     const email = { sendAdminRefundRequested: async () => true, sendRefundUpdate: async () => true } as any;
     pay = new SubscriptionController(db, invoices, appLog);
     hook = new SubscriptionWebhookController(db, invoices, appLog);
-    me = new MeCampaignController(db, new LimitsBillingService(db, appLog), email, appLog);
+    me = new MeCampaignController(db, email);
     admin = new AdminCampaignController(db, email);
     pub = new PublicCampaignController(db);
     await new CampaignSeedService(db).seed();
@@ -109,13 +107,10 @@ describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: f
       await q(`insert into users (id, email, password_hash, name, user_type, package_plan, subscription_status, billing_cycle) values ($1,$2,'x','Synthetic','company','basic','trial','yearly')`, [id, `camp-${id}@example.test`]);
     }
     await offerOn(false);
-    await q(`insert into app_settings (key, value) values ('points_policy', '{"enabled":true,"validityMonths":12,"refundDays":14}') on conflict (key) do update set value = excluded.value`);
-    await q(`update point_services set is_active = true, cost = 10; `);
-    await q(`update point_packs set is_active = true`);
   });
 
-  it("seeds five published documents once, with offers and prices switched off", async () => {
-    assert.deepEqual((await currentLegal(db)).map((d) => [d.key, d.version]), [["terms", 1], ["privacy", 1], ["refund", 1], ["points", 1], ["promo", 1]]);
+  it("seeds four published documents once, with offers and prices switched off", async () => {
+    assert.deepEqual((await currentLegal(db)).map((d) => [d.key, d.version]), [["terms", 1], ["privacy", 1], ["refund", 1], ["promo", 1]]);
     assert.equal((await q(`select count(*)::int n from promotions`))[0].n, 1);
     assert.deepEqual((await pub.promotions()).offers, []);
   });
@@ -218,85 +213,17 @@ describe("campaign: legal, promotion, refund, points (real Postgres)", { skip: f
     assert.equal((await myRefunds(db, A)).eligible.length, 0, "nor a second guarantee");
   });
 
-  it("points: switched off, their policy is hidden with them", async () => {
-    await q(`update app_settings set value = jsonb_set(value, '{enabled}', 'false') where key = 'points_policy'`);
-    try {
-      assert.ok(!(await currentLegal(db)).some((d) => d.key === "points"));
-      assert.equal((await pendingLegal(db, null, ["points"])).length, 0);
-    } finally { await q(`update app_settings set value = jsonb_set(value, '{enabled}', 'true') where key = 'points_policy'`); }
-    assert.ok((await currentLegal(db)).some((d) => d.key === "points"));
-  });
-
-  it("points: hold, release on failure, settle on success, never below zero", async () => {
-    await creditPoints(db, { userId: A, points: 15, kind: "grant" });
-    const h = await holdPoints(db, { userId: A, serviceKey: "ejar_lookup", ref: "1" });
-    assert.equal(await pointsBalance(db, A), 5);
-    await rejects(holdPoints(db, { userId: A, serviceKey: "ejar_lookup" }), "INSUFFICIENT_POINTS");
-    assert.equal(await releasePoints(db, h), true);
-    assert.equal(await releasePoints(db, h), false, "released once");
-    assert.equal(await pointsBalance(db, A), 15);
-    const h2 = await holdPoints(db, { userId: A, serviceKey: "ejar_lookup" });
-    await settlePoints(db, h2);
-    assert.equal(await releasePoints(db, h2), false, "a served inquiry is not returned");
-    assert.equal(await pointsBalance(db, A), 5);
-    const [s] = await q(`select coalesce(sum(delta),0)::int d from point_ledger where user_id=$1`, [A]);
-    assert.equal(s.d, 5, "the log adds up to the balance");
-  });
-
-  it("points: two inquiries at once cannot spend the same points", async () => {
-    await creditPoints(db, { userId: A, points: 10, kind: "grant" });
-    const r = await Promise.allSettled([1, 2, 3].map(() => holdPoints(db, { userId: A, serviceKey: "ejar_lookup" })));
-    assert.equal(r.filter((x) => x.status === "fulfilled").length, 1);
-    assert.equal(await pointsBalance(db, A), 0);
-  });
-
-  it("points: a hold left by a crashed request comes back, and old points lapse, soonest expiry spent first", async () => {
-    await creditPoints(db, { userId: A, points: 10, kind: "grant", expiresAt: new Date(Date.now() + 40 * 86_400_000) });
-    await creditPoints(db, { userId: A, points: 10, kind: "grant", expiresAt: new Date(Date.now() + 5 * 86_400_000) });
-    await holdPoints(db, { userId: A, serviceKey: "ejar_lookup" });
-    assert.deepEqual((await q(`select remaining from point_lots order by id`)).map((x: any) => x.remaining), [10, 0]);
-    assert.equal(await pointsBalance(db, A, new Date(Date.now() + 31 * 60_000)), 20);
-    assert.equal(await pointsBalance(db, A, new Date(Date.now() + 6 * 86_400_000)), 10);
-  });
-
-  it("points: bought through checkout, credited once, only the unused share refunded", async () => {
-    const [pack] = await q(`select id, points, price_sar from point_packs order by points limit 1`);
-    await rejects(me.purchase(u(A), { packId: pack.id }), "LEGAL_CONSENT_REQUIRED");
-    const r: any = await me.purchase(u(A), { packId: pack.id, acceptLegal: await ids("points") });
-    assert.ok(r.url);
-    assert.equal(await pointsBalance(db, A), 0, "nothing before payment");
-    const inv = [...invoicesAt.keys()][0]!;
-    await settle(inv); await settle(inv);
-    assert.equal(await pointsBalance(db, A), 100);
-    assert.equal((await ends()).s, "trial", "points do not touch the subscription");
-    await settlePoints(db, await holdPoints(db, { userId: A, serviceKey: "ejar_lookup" }));
-    const [e] = (await myRefunds(db, A)).eligible;
-    assert.equal(e!.kind, "points");
-    assert.equal(e!.refundAmount, Math.floor(e!.paidAmount * 90) / 100);
-    const rr = await requestRefund(db, A, e!.paymentId, "ما احتجتها");
-    await settlePoints(db, await holdPoints(db, { userId: A, serviceKey: "ejar_lookup" }));
-    const done = await decideRefund(db, rr.id, ADMIN, { action: "approve" });
-    assert.equal(Number(done.refundAmount), Math.floor(e!.paidAmount * 80) / 100, "points used since the request are not paid back");
-    assert.equal(await pointsBalance(db, A), 0);
-    const view: any = await me.points(u(A));
-    assert.deepEqual(view.ledger.map((l: any) => l.kind), ["refund", "consume", "consume", "purchase"]);
-  });
-
-  it("points: a pack opened for a bank receipt can still be paid by card", async () => {
-    const [pack] = await q(`select id from point_packs order by points limit 1`);
-    const r: any = await me.purchase(u(A), { packId: pack.id, method: "bank", acceptLegal: await ids("points") });
-    assert.equal(r.url, null);
-    const limits = new MeLimitsController(db, {} as any, (me as any).billing);
-    assert.ok((await limits.pay(u(A), String(r.addonId))).url);
-    await settle([...invoicesAt.keys()].at(-1)!);
-    assert.equal(await pointsBalance(db, A), 100);
-    await assert.rejects(limits.pay(u(B), String(r.addonId)), /not found/i, "another account cannot pay it");
+  it("points are not part of production: off whatever the settings say, nothing seeded, no endpoints", async () => {
+    await q(`insert into app_settings (key, value) values ('points_policy', '{"enabled":true}') on conflict (key) do update set value = excluded.value`);
+    assert.equal((await pointsPolicy(db)).enabled, false);
+    assert.equal((await q(`select 1 from point_services union all select 1 from point_packs`)).length, 0);
+    assert.ok(!(await currentLegal(db)).some((d) => d.key === "points"));
+    for (const c of [MeCampaignController, AdminCampaignController]) assert.ok(!Object.getOwnPropertyNames(c.prototype).some((m) => /point|purchase|pack/i.test(m)), c.name);
   });
 
   it("a price change does not touch what was already bought", async () => {
     const id = await buy();
     const before = (await q(`select amount from subscription_payments where id=$1`, [id]))[0].amount;
-    await q(`update point_services set cost = 999`);
     await offerOn();
     assert.equal((await q(`select amount from subscription_payments where id=$1`, [id]))[0].amount, before);
     assert.equal(months(new Date(), (await ends()).e), 12, "an offer started later changes nothing already paid");

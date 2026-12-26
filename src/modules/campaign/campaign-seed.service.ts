@@ -1,15 +1,14 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common";
 import { sql } from "drizzle-orm";
-import { legalDocumentsTable, legalVersionsTable, pointPacksTable, pointServicesTable, promotionsTable } from "@dara/database";
+import { legalDocumentsTable, legalVersionsTable, promotionsTable } from "@dara/database";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
 import { LEGAL_V1 } from "./legal-texts";
 
 /**
  * First contents of the campaign tables, each inserted only while its table is
  * empty. The legal texts start published (sign-up needs them); everything that
- * gives something away or charges for something — the promotion, the point
- * services and packs — starts switched OFF, with starting figures an admin
- * must review before turning it on.
+ * gives something away or charges for something — the promotion —
+ * starts switched OFF, with starting figures an admin must review.
  */
 @Injectable()
 export class CampaignSeedService implements OnApplicationBootstrap {
@@ -43,20 +42,6 @@ export class CampaignSeedService implements OnApplicationBootstrap {
           summaryEn: "Pay for one year and get 12 more months free on the same plan. For new customers. Plus a 14-day golden guarantee: a full refund.",
           bonusMonths: 12, cycles: ["yearly"], newCustomersOnly: true, isActive: false,
         });
-      }
-      if (await empty("point_services")) {
-        await tx.insert(pointServicesTable).values([
-          { key: "ejar_lookup", nameAr: "استعلام عقد من إيجار", nameEn: "Ejar contract lookup", descriptionAr: "بعد انتهاء استعلامات الباقة", descriptionEn: "Once the plan's own lookups are used", cost: 10, sort: 1 },
-          { key: "najiz_inquiry", nameAr: "استعلام ناجز", nameEn: "Najiz inquiry", descriptionAr: "عند توفر الربط", descriptionEn: "When the integration is available", cost: 10, sort: 2 },
-          { key: "wathq_inquiry", nameAr: "استعلام واثق", nameEn: "Wathq inquiry", descriptionAr: "عند توفر الربط", descriptionEn: "When the integration is available", cost: 10, sort: 3 },
-        ]);
-      }
-      if (await empty("point_packs")) {
-        await tx.insert(pointPacksTable).values([
-          { nameAr: "حزمة 100 نقطة", nameEn: "100 points", points: 100, priceSar: "100.00", sort: 1 },
-          { nameAr: "حزمة 500 نقطة", nameEn: "500 points", points: 500, priceSar: "450.00", sort: 2 },
-          { nameAr: "حزمة 1,000 نقطة", nameEn: "1,000 points", points: 1000, priceSar: "800.00", sort: 3 },
-        ]);
       }
     });
   }

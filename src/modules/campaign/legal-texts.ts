@@ -5,9 +5,6 @@ import type { LegalContext } from "@dara/database";
  * (campaign-seed.service.ts). From then on the admin console owns the text:
  * editing this file changes nothing on a database that already has them.
  *
- * Only the `points` document speaks of points: it stays hidden while points are
- * off (legal.ts), so no other text may refer to it.
- *
  * Format: blank-line separated paragraphs, `## ` headings, `- ` lists.
  */
 export const LEGAL_V1: Array<{ key: string; titleAr: string; titleEn: string; consentAt: LegalContext[]; bodyAr: string; bodyEn: string }> = [
@@ -817,93 +814,6 @@ You can change your plan on the "Plan & subscription" page, where the amount due
 ## Contact
 
 For questions about subscriptions or refunds, contact us at info@dara-sa.com.`,
-  },
-  {
-    key: "points", titleAr: "سياسة النقاط والخدمات الإضافية", titleEn: "Points and Additional Services Policy", consentAt: ["points"],
-    bodyAr: `تنظّم هذه السياسة شراء النقاط في منصة دارا واستخدامها، والخدمات الإضافية التي تُقدَّم خارج باقة الاشتراك. وهي جزء من الشروط والأحكام العامة.
-
-## ما هي النقاط
-
-النقاط رصيد مدفوع مسبقاً داخل حسابك في دارا، تستخدمه في الاستعلامات والتكاملات مع جهات خارجية مثل إيجار وناجز وواثق، حسب الخدمات المتاحة في المنصة وقت الاستخدام.
-
-النقاط ليست نقوداً ولا محفظة إلكترونية ولا وسيلة ادخار. لا يمكن تحويلها إلى حساب آخر، ولا استبدالها بنقد إلا في حالات الاسترداد الموضحة أدناه.
-
-## شراء النقاط
-
-تظهر حزم النقاط المتاحة وأسعارها في صفحة «النقاط». يُضاف الرصيد إلى حسابك بعد تأكيد الدفع، وتصلك فاتورة بالمبلغ.
-
-## تكلفة الخدمات
-
-لكل خدمة تكلفة بالنقاط تظهر لك قبل تأكيد استخدامها، ولا نخصم شيئاً دون تأكيدك. قد نعدّل تكلفة الخدمات أو نضيف خدمات أو نوقفها مستقبلاً، وتُطبق التكلفة المعروضة لك وقت التأكيد.
-
-## متى تُخصم النقاط
-
-نحجز تكلفة الخدمة عند تأكيدك، ثم نخصمها نهائياً عندما يصل الرد من مزود الخدمة.
-
-- إذا فشل الاستعلام لسبب تقني، من جهتنا أو من جهة المزود، تعود النقاط كاملة إلى رصيدك.
-- إذا نفّذ المزود الاستعلام واحتسبه، تُخصم النقاط حتى لو كانت النتيجة لا تطابق ما توقعته، كأن يكون السجل باسم طرف آخر.
-
-## صلاحية النقاط
-
-تظهر صلاحية النقاط عند الشراء وفي صفحة «النقاط». نستخدم النقاط الأقرب انتهاءً أولاً، وتسقط النقاط غير المستخدمة بعد انتهاء صلاحيتها.
-
-## استرداد النقاط
-
-يمكنك طلب استرداد قيمة النقاط غير المستخدمة خلال 14 يوماً من شرائها، ويُحسب المبلغ بنسبة المتبقي منها إلى سعر الحزمة. لا تُسترد قيمة النقاط المستخدمة، ولا النقاط الممنوحة مجاناً، مع مراعاة حقوقك النظامية.
-
-## خدمات الجهات الخارجية
-
-تأتي نتائج الاستعلامات من الجهات المزودة لها كما هي. نعرضها لك ولا نضمن اكتمالها أو توفر خدمة الجهة في كل وقت. وتلتزم بأن يكون لديك حق أو تفويض نظامي للاستعلام عن البيانات التي تطلبها.
-
-## الميزات والخدمات المستقبلية
-
-لا يعني اشتراكك حصولك تلقائياً على كل ميزة أو خدمة نطرحها مستقبلاً دون مقابل. قد نقدم ميزات جديدة برسوم مستقلة، أو ضمن باقات إضافية، أو بنظام النقاط. لا يمس ذلك المزايا المشمولة في اشتراكك القائم حتى نهاية مدته.
-
-## التواصل
-
-لأي استفسار عن النقاط أو الخدمات الإضافية، تواصل معنا على info@dara-sa.com.`,
-    bodyEn: `This policy covers buying and using points in Dara, and additional services offered outside your subscription plan. It is part of the General Terms and Conditions.
-
-## What points are
-
-Points are prepaid credit inside your Dara account. You use them for inquiries and integrations with outside providers such as Ejar, Najiz and Wathq, depending on the services available on the platform at the time.
-
-Points are not money, an electronic wallet or a means of saving. They cannot be transferred to another account, and cannot be exchanged for cash except for the refunds described below.
-
-## Buying points
-
-The available packs and their prices are shown on the "Points" page. The credit is added to your account once the payment is confirmed, and you receive an invoice.
-
-## What a service costs
-
-Each service has a cost in points that is shown before you confirm. We deduct nothing without your confirmation. We may change the cost of services, add services or stop them in future; the cost shown to you when you confirm is the one that applies.
-
-## When points are deducted
-
-We hold the cost of the service when you confirm, and deduct it for good when the provider answers.
-
-- If the inquiry fails for a technical reason, on our side or the provider's, all the points return to your balance.
-- If the provider carried out and counted the inquiry, the points are deducted even if the result is not what you expected, for example when the record belongs to another party.
-
-## How long points last
-
-The validity of points is shown when you buy them and on the "Points" page. We use the points that expire soonest first. Unused points lapse when their validity ends.
-
-## Refunding points
-
-You can ask for the value of unused points within 14 days of buying them. The amount is the unused share of the pack's price. Used points and points given free of charge are not refunded, subject to your statutory rights.
-
-## Outside providers
-
-Inquiry results come from the providers as they are. We show them to you and do not guarantee that they are complete or that a provider's service is always available. You must have a legal right or authorisation to look up the data you ask for.
-
-## Future features and services
-
-A subscription does not automatically include every feature or service we introduce later at no charge. We may offer new features for a separate fee, in additional plans, or for points. This does not affect the features included in your current subscription until its term ends.
-
-## Contact
-
-For questions about points or additional services, contact us at info@dara-sa.com.`,
   },
   {
     key: "promo", titleAr: "شروط وأحكام العروض الترويجية", titleEn: "Promotion Terms and Conditions", consentAt: ["promo"],
