@@ -5,6 +5,7 @@ import { Throttle } from "@nestjs/throttler";
 import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { contractsTable, contractUnitsTable, paymentsTable, paymentCollectionsTable, simpleInvoicesTable, deedsTable, unitsTable, propertiesTable, maintenanceRequestsTable, tenantsTable, companiesTable, usersTable } from "@dara/database";
 import { tenantContractsWhere } from "../../common/tenant-contracts";
+import { contractPlaces } from "../../common/contract-place";
 import { attachLookupLabels } from "../../common/lookups-resolve";
 import { invoiceQrSvg } from "../../common/zatca-qr";
 import { DRIZZLE, type Drizzle } from "../../database/database.module";
@@ -178,6 +179,7 @@ export class TenantPortalController {
         unitsByContract.set(u.contractId, list);
       }
     }
+    const places = await contractPlaces(this.db, rows.map((r) => r.id));
     // Resolve the title deed (صك) for each contract's property, with a signed
     // document URL — so the tenant can view the deed too.
     const deedIds = [...new Set([...unitsByContract.values()].flat().map((u: any) => u.propertyDeedId).filter(Boolean))] as number[];
@@ -204,7 +206,7 @@ export class TenantPortalController {
         unitId: first?.unitId ?? null,
         unitNumber: first?.unitNumber ?? null,
         propertyId: first?.propertyId ?? null,
-        propertyName: first?.propertyName ?? null,
+        propertyName: places.get(row.id)?.propertyName ?? null,
         propertyCity: first?.propertyCity ?? null,
         propertyDistrict: first?.propertyDistrict ?? null,
         propertyStreet: first?.propertyStreet ?? null,
@@ -255,6 +257,7 @@ export class TenantPortalController {
           receiptNumber: paymentCollectionsTable.receiptNumber, attachmentKey: paymentCollectionsTable.attachmentKey,
         }).from(paymentCollectionsTable).where(inArray(paymentCollectionsTable.paymentId, ids))
       : [];
+    const places = await contractPlaces(this.db, rows.map((r) => r.contractId));
     const byPayment = new Map<number, any[]>();
     for (const c of colls) {
       if (c.paymentId == null) continue;
@@ -280,7 +283,8 @@ export class TenantPortalController {
       }
       // `amount` kept as the original string for client compatibility; the
       // collected total + receipts are added alongside.
-      return { ...r, status, collectedAmount: collected, receipts };
+      const place = places.get(r.contractId);
+      return { ...r, propertyName: place?.propertyName ?? null, unitNumbers: place?.unitNumbers ?? [], status, collectedAmount: collected, receipts };
     });
   }
 
@@ -310,6 +314,7 @@ export class TenantPortalController {
     // Seller = the contract's LANDLORD (المؤجر) per-field, with the managing
     // account's company filling any gaps — exactly like the web tax-invoice view.
     const contractIds = [...new Set(rows.map((r) => r.contractId).filter((x): x is number => !!x))];
+    const places = await contractPlaces(this.db, contractIds);
     const landlordById = new Map<number, typeof contractsTable.$inferSelect>();
     if (contractIds.length) {
       const cs = await this.db.select().from(contractsTable).where(inArray(contractsTable.id, contractIds));
@@ -361,6 +366,8 @@ export class TenantPortalController {
         : null;
       return {
         id: r.id, number: r.number, type: r.type, kind: r.kind, isVoucher,
+        propertyName: (r.contractId && places.get(r.contractId)?.propertyName) || null,
+        unitNumbers: (r.contractId && places.get(r.contractId)?.unitNumbers) || [],
         buyerHasVat: !!buyer.vatNumber,
         subtotal, total, vat,
         items: r.items ?? [], issueDate: r.issueDate, paidDate: r.paidDate, dueDate: r.dueDate,

@@ -12,6 +12,7 @@ import { scopeId } from "../../common/scope";
 import { AllowOwnerToken, PermissionsGuard, RequireAnyPermission, RequirePermissions } from "../../common/permissions.decorator"; // rbac (outside finance-v2: additive)
 import { PERMISSIONS } from "../../common/permissions"; // rbac (outside finance-v2: additive)
 import { riyadhToday } from "../../common/payment-status";
+import { contractPlaces } from "../../common/contract-place";
 import { attachLookupLabels } from "../../common/lookups-resolve";
 import { invoiceQrSvg } from "../../common/zatca-qr";
 import { UploadsService } from "../uploads/uploads.service";
@@ -585,28 +586,15 @@ class LandlordMobileController {
         ...(scope.contractIds ? [inArray(contractsTable.id, scope.contractIds)] : [])))
       .orderBy(desc(contractsTable.createdAt));
     const ids = contracts.map((c) => c.id);
-    const cu = ids.length
-      ? await this.db.select({ contractId: contractUnitsTable.contractId, unitNumber: unitsTable.unitNumber, propertyName: propertiesTable.name })
-          .from(contractUnitsTable)
-          .innerJoin(unitsTable, eq(unitsTable.id, contractUnitsTable.unitId))
-          .innerJoin(propertiesTable, eq(propertiesTable.id, unitsTable.propertyId))
-          .where(inArray(contractUnitsTable.contractId, ids))
-      : [];
-    const byContract = new Map<number, { property: string | null; units: string[] }>();
-    for (const r of cu) {
-      const e = byContract.get(r.contractId) ?? { property: r.propertyName, units: [] };
-      if (r.unitNumber) e.units.push(r.unitNumber);
-      e.property = e.property ?? r.propertyName;
-      byContract.set(r.contractId, e);
-    }
+    const places = await contractPlaces(this.db, ids);
     return contracts.map((c) => ({
       id: c.id, contractNumber: c.contractNumber, status: c.status,
       tenantName: c.tenantName, tenantPhone: c.tenantPhone,
       monthlyRent: this.num(c.monthlyRent), paymentFrequency: c.paymentFrequency,
       startDate: c.startDate, endDate: c.endDate,
       depositAmount: c.depositAmount ? this.num(c.depositAmount) : 0,
-      property: byContract.get(c.id)?.property ?? null,
-      units: byContract.get(c.id)?.units ?? [],
+      property: places.get(c.id)?.propertyName ?? null,
+      units: places.get(c.id)?.unitNumbers ?? [],
       landlordName: c.landlordName ?? null,
     }));
   }
@@ -765,6 +753,7 @@ class LandlordMobileController {
         }).from(paymentCollectionsTable).where(inArray(paymentCollectionsTable.paymentId, ids))
           .orderBy(desc(paymentCollectionsTable.collectedDate))
       : [];
+    const places = await contractPlaces(this.db, rows.map((r) => r.contractId));
     const receiptsByPayment = new Map<number, any[]>();
     const collMap = new Map<number, number>();
     for (const c of coll) {
@@ -792,6 +781,8 @@ class LandlordMobileController {
         id: r.id, amount, dueDate: r.dueDate, paidDate: r.paidDate,
         status, receiptNumber: r.receiptNumber, description: r.description,
         contractNumber: r.contractNumber, tenantName: r.tenantName,
+        propertyName: (r.contractId && places.get(r.contractId)?.propertyName) || null,
+        unitNumbers: (r.contractId && places.get(r.contractId)?.unitNumbers) || [],
         collectedAmount: collected,
         receipts: receiptsByPayment.get(r.id) ?? [],
         externalSkipped: r.skipExt === true, // finance-v2: 0084 — shown, but not counted
@@ -849,6 +840,7 @@ class LandlordMobileController {
     // same fallback chain the web uses (no N+1).
     const contractIds = [...new Set(rows.map((r) => r.contractId).filter((x): x is number => x != null))];
     const tenantIds = [...new Set(rows.map((r) => r.tenantId).filter((x): x is number => x != null))];
+    const places = await contractPlaces(this.db, contractIds);
     const contractsById = new Map<number, any>();
     if (contractIds.length) {
       const cs = await this.db.select({
@@ -914,6 +906,8 @@ class LandlordMobileController {
       return {
         id: r.id, number: r.number, type: r.type, kind: r.kind, isVoucher, buyerHasVat: !!buyerVat,
         buyerName: buyer.name,
+        propertyName: (r.contractId && places.get(r.contractId)?.propertyName) || null,
+        unitNumbers: (r.contractId && places.get(r.contractId)?.unitNumbers) || [],
         seller, buyer,
         subtotal, total, vat, status: r.status,
         issueDate: r.issueDate, dueDate: r.dueDate, paidDate: r.paidDate,
@@ -1451,6 +1445,7 @@ class LandlordMobileController {
       { idField: "propertyCityLookupId", out: "propertyCity", mode: "labelAr" },
     ]);
     const firstUnit: any = cu[0] ?? null;
+    const place = (await contractPlaces(this.db, [cid])).get(cid);
     let deed: any = null;
     if (firstUnit?.propertyDeedId) {
       const [d] = await this.db.select().from(deedsTable).where(eq(deedsTable.id, firstUnit.propertyDeedId));
@@ -1511,7 +1506,9 @@ class LandlordMobileController {
         city: firstUnit.propertyCity, district: firstUnit.propertyDistrict, street: firstUnit.propertyStreet,
         buildingNumber: firstUnit.propertyBuildingNumber, postalCode: firstUnit.propertyPostalCode,
       } : null,
-      propertyName: firstUnit?.propertyName ?? null,
+      // Survives the contract's end (its units are unlinked then) — see contract-place.ts.
+      propertyName: place?.propertyName ?? null,
+      unitNumbers: place?.unitNumbers ?? [],
       propertyImageUrls,
       units: cu,
       deed,
