@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "../../../db/src/schema";
 import { fv2DbSkip, withDb, type TestDb } from "../finance-v2/__tests__/with-db";
 import { DueEmailService } from "./due-email.service";
+import { parseReminderDays } from "./due-reminder";
 
 /** Daily due-payments email (0104) against a throwaway Postgres schema; the email sender is stubbed. */
 
@@ -25,6 +26,7 @@ describe("due payments email (real Postgres)", { skip: fv2DbSkip }, () => {
     delete process.env.DUE_EMAIL_USERS; delete process.env.DUE_EMAIL_REDIRECT;
     t = await withDb({ legacy: "full", migrate: false });
     await t.apply(join(__dirname, "../../../db/drizzle/0104_due_payment_email.sql"));
+    await t.apply(join(__dirname, "../../../db/drizzle/0112_due_reminder_days.sql"));
     const db = drizzle(t.pool, { schema }) as any;
     const email = { sendDuePaymentsDigest: async (to: string, name: string, p: any) => { sent.push({ to, name, ...p }); return true; } } as any;
     svc = new DueEmailService(db, email);
@@ -53,7 +55,11 @@ describe("due payments email (real Postgres)", { skip: fv2DbSkip }, () => {
     await t?.drop();
   });
 
-  beforeEach(async () => { sent.length = 0; await q(`delete from due_email_log`); });
+  beforeEach(async () => {
+    sent.length = 0;
+    await q(`delete from due_email_log`);
+    await q(`update users set due_reminder_days = '{}' where id in ($1, $2)`, [A, B]);
+  });
 
   it("finds the open installments due that day, after part payments, for switched-on holders only", async () => {
     const acc = await svc.accountsDue(DAY);
@@ -88,5 +94,55 @@ describe("due payments email (real Postgres)", { skip: fv2DbSkip }, () => {
   it("the admin check can build a switched-off account's email", async () => {
     const [b] = await svc.accountsDue(DAY, B);
     assert.equal(b?.lines.length, 2);
+  });
+
+  it("reminds only on the chosen days ahead, whatever the due-day switch says", async () => {
+    const lefts = async (date: string, id: number) =>
+      ((await svc.accountsDue(date)).find((a) => a.userId === id)?.lines ?? []).map((l) => l.daysLeft);
+    await q(`update users set due_reminder_days = '{7,1}' where id = $1`, [B]);
+    // DAY's installments (two open per account), seen from the days before it.
+    assert.deepEqual(await lefts("2026-11-24", B), [7, 7]);
+    assert.deepEqual(await lefts("2026-11-28", B), []); // 3 days ahead: not chosen
+    assert.deepEqual(await lefts("2026-11-30", B), [1, 1]);
+    assert.deepEqual(await lefts("2026-11-30", A), []); // nothing chosen
+    // On DAY itself B's due-day switch is off: only the 2 December installment, a day ahead.
+    const [b] = (await svc.accountsDue(DAY)).filter((a) => a.userId === B);
+    assert.deepEqual(b!.lines.map((l) => [l.dueDate, l.daysLeft, l.remaining]), [["2026-12-02", 1, 1000]]);
+  });
+
+  it("puts today's installments and the reminders in one email", async () => {
+    await q(`update users set due_reminder_days = '{1}' where id = $1`, [A]);
+    await svc.runFor(DAY);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0]!.lines.map((l) => l.daysLeft), [0, 0, 1]);
+  });
+
+  it("an installment paid before the reminder day is not mentioned", async () => {
+    await q(`update users set due_reminder_days = '{3}', due_email_enabled = false where id = $1`, [A]);
+    const [p] = await q(`select id from payments where user_id = $1 and due_date = '2026-12-02'`, [A]);
+    assert.equal((await svc.accountsDue("2026-11-29")).length, 1);
+    await q(`update payments set status = 'paid' where id = $1`, [p.id]);
+    assert.equal((await svc.accountsDue("2026-11-29")).length, 0);
+    await q(`update payments set status = 'pending' where id = $1`, [p.id]);
+    await q(`update users set due_email_enabled = true where id = $1`, [A]);
+  });
+
+  it("0112: three days by default, none for an account that had the email off, and a second run changes nothing", async () => {
+    const file = join(__dirname, "../../../db/drizzle/0112_due_reminder_days.sql");
+    await q(`alter table users drop column due_reminder_days`);
+    await t.apply(file);
+    const days = async () => Object.fromEntries((await q(`select id, due_reminder_days as d from users where id in ($1, $2)`, [A, B])).map((r) => [r.id, r.d]));
+    assert.deepEqual(await days(), { [A]: [3], [B]: [] });
+    await q(`update users set due_reminder_days = '{7,1}' where id = $1`, [B]);
+    await t.apply(file);
+    assert.deepEqual(await days(), { [A]: [3], [B]: [7, 1] });
+  });
+});
+
+describe("reminder days setting", () => {
+  it("accepts 7, 3 and 1 in any order, once each, and nothing else", () => {
+    assert.deepEqual(parseReminderDays([1, 7, 1]), [7, 1]);
+    assert.deepEqual(parseReminderDays([]), []);
+    for (const bad of [[2], ["3"], [0], [null], "3", 3, null, {}]) assert.equal(parseReminderDays(bad), null);
   });
 });

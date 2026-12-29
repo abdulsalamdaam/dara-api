@@ -906,6 +906,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.error(`ensure due payment email failed: ${err?.message || err}`);
     }
+    // 0112: users.due_reminder_days (reminders 7 / 3 / 1 days before an installment). Read by the profile too.
+    try {
+      const dr = findSqlFile(join("drizzle", "0112_due_reminder_days.sql"));
+      if (dr) await client.query(readFileSync(dr, "utf8"));
+      else log.error("0112_due_reminder_days.sql not found — users.due_reminder_days missing");
+    } catch (err: any) {
+      log.error(`ensure due reminder days failed: ${err?.message || err}`);
+    }
     // 0105: «الملاك» → «المؤجرين» in the default agency account names (names only; a failure leaves the old names).
     try {
       const ln = findSqlFile(join("drizzle", "0105_landlord_account_names.sql"));

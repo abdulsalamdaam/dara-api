@@ -42,6 +42,8 @@ export const usersTable = pgTable("users", {
    */
   /** Daily email when rent installments fall due (0104). Settings → Notifications. */
   dueEmailEnabled: boolean("due_email_enabled").notNull().default(true),
+  /** Reminders before the due day: any of 7, 3, 1 days (0112). Empty = none. */
+  dueReminderDays: integer("due_reminder_days").array().notNull().default([3]),
   emailVerified: boolean("email_verified").notNull().default(false),
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
   emailVerifyTokenHash: text("email_verify_token_hash"),

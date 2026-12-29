@@ -42,6 +42,7 @@ CREATE TABLE "users" (
 	"mobile_token_version" integer DEFAULT 0 NOT NULL,
 	"mobile_last_login_at" timestamp with time zone,
 	"due_email_enabled" boolean DEFAULT true NOT NULL,
+	"due_reminder_days" integer[] DEFAULT '{3}' NOT NULL,
 	"email_verified" boolean DEFAULT false NOT NULL,
 	"email_verified_at" timestamp with time zone,
 	"email_verify_token_hash" text,

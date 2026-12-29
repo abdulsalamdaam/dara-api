@@ -6,6 +6,7 @@ import { DRIZZLE, type Drizzle } from "../../database/database.module";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../../common/decorators/current-user.decorator";
 import type { AuthUser } from "../../common/guards/jwt-auth.guard";
+import { parseReminderDays } from "../due-email/due-reminder";
 
 /**
  * Profile module is now scoped to **user-level** identity fields only.
@@ -24,6 +25,8 @@ const USER_PROFILE_FIELDS = {
   ownerUserId: usersTable.ownerUserId,
   /** Daily email when rent installments fall due (0104) — account holders only. */
   dueEmailEnabled: usersTable.dueEmailEnabled,
+  /** Reminders before the due day: any of 7, 3, 1 (0112) — account holders only. */
+  dueReminderDays: usersTable.dueReminderDays,
   createdAt: usersTable.createdAt,
 } as const;
 
@@ -80,6 +83,12 @@ class ProfileController {
       if (typeof body.dueEmailEnabled !== "boolean") throw new BadRequestException("dueEmailEnabled must be true or false");
       if (user.ownerUserId) throw new BadRequestException("هذا الإعداد لصاحب الحساب فقط");
       updateData.dueEmailEnabled = body.dueEmailEnabled;
+    }
+    if (body.dueReminderDays !== undefined) {
+      const days = parseReminderDays(body.dueReminderDays);
+      if (!days) throw new BadRequestException("dueReminderDays must be a list of 7, 3 or 1");
+      if (user.ownerUserId) throw new BadRequestException("هذا الإعداد لصاحب الحساب فقط");
+      updateData.dueReminderDays = days;
     }
     if (Object.keys(updateData).length === 0) throw new BadRequestException("لا توجد بيانات للتحديث");
     const [u] = await this.db.update(usersTable).set(updateData).where(eq(usersTable.id, user.id)).returning(USER_PROFILE_FIELDS);

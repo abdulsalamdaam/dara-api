@@ -58,7 +58,15 @@ export interface DuePaymentLine {
   place: string | null;
   /** What is left to collect on the installment (after part payments). */
   remaining: number;
+  /** YYYY-MM-DD. */
+  dueDate: string;
+  /** Days from the email's date: 0 = due that day; 1, 3 or 7 = a reminder ahead. */
+  daysLeft: number;
 }
+
+/** When an installment falls due, relative to the email: "اليوم" / "غدا" / "بعد 3 أيام". */
+const dueWhenAr = (d: number) => (d === 0 ? "اليوم" : d === 1 ? "غدا" : `بعد ${d} أيام`);
+const dueWhenEn = (d: number) => (d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`);
 
 /** Where the account sees its due installments. */
 export const COLLECTIONS_PAGE_URL = `${APP_PUBLIC_URL.replace(/\/$/, "")}/dashboard/collections`;
@@ -752,30 +760,52 @@ export class EmailService {
   }
 
   /**
-   * Daily: the account's rent installments that fall due today (DueEmailService).
-   * One email per account, however many installments.
+   * Daily: the account's rent installments that fall due today, and those due in the number of days the
+   * account chose to be reminded ahead (DueEmailService). One email per account, however many installments.
    */
   async sendDuePaymentsDigest(to: string, name: string, payload: { date: string; lines: DuePaymentLine[] }): Promise<boolean> {
     if (!to || !payload.lines.length) return false;
     const safeName = escapeHtml(name || "");
-    const n = payload.lines.length;
-    const total = payload.lines.reduce((a, l) => a + l.remaining, 0);
-    const shown = payload.lines.slice(0, 50);
+    const all = [...payload.lines].sort((a, b) => a.daysLeft - b.daysLeft);
+    const n = all.length;
+    const total = all.reduce((a, l) => a + l.remaining, 0);
+    const shown = all.slice(0, 50);
+    const days = [...new Set(all.map((l) => l.daysLeft))];
+    /** The single day every installment falls on, or null when the email holds several. */
+    const only = days.length === 1 ? days[0]! : null;
+    const dayOf = (d: number) => all.find((l) => l.daysLeft === d)!.dueDate;
     const cell = "padding:8px 6px;border-bottom:1px solid #e2e8f0;";
-    const rows = shown.map((l) => `<tr>
+    const row = (l: DuePaymentLine) => `<tr>
         <td style="${cell}color:#010f35;font-weight:700;">${escapeHtml(l.tenantName || "—")}</td>
         <td style="${cell}color:#334155;">${l.place ? escapeHtml(l.place) : "—"}${l.contractNumber ? `<div style="color:#94a3b8;font-size:12px;" dir="ltr">${escapeHtml(l.contractNumber)}</div>` : ""}</td>
         <td style="${cell}color:#010f35;font-weight:700;white-space:nowrap;" dir="ltr">${sarAmount(l.remaining)}</td>
-      </tr>`).join("");
+      </tr>`;
+    // Several due days: each gets its own heading row above its installments.
+    const rows = days.filter((d) => shown.some((l) => l.daysLeft === d)).map((d) => `${only != null ? "" : `<tr>
+        <td colspan="3" style="padding:14px 6px 6px;color:#042698;font-weight:700;border-bottom:1px solid #e2e8f0;">مستحقة ${dueWhenAr(d)} · Due ${dueWhenEn(d)} <span dir="ltr" style="color:#64748b;font-weight:500;">${escapeHtml(dayOf(d))}</span></td>
+      </tr>`}${shown.filter((l) => l.daysLeft === d).map(row).join("")}`).join("");
     const more = n > shown.length ? `<p style="margin:0 0 12px;color:#64748b;font-size:13px;">و${n - shown.length} دفعة أخرى في المنصة.</p>` : "";
-    const countAr = n === 1 ? "دفعة إيجار واحدة" : n === 2 ? "دفعتا إيجار" : `${n} دفعات إيجار`;
+    const countAr = n === 1 ? "دفعة إيجار واحدة" : n === 2 ? "دفعتا إيجار" : n <= 10 ? `${n} دفعات إيجار` : `${n} دفعة إيجار`;
+    const countGen = n === 2 ? "دفعتي إيجار" : countAr; // after a noun: «موعد استحقاق دفعتي إيجار»
+    const totalEn = `SAR ${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in total`;
+    const s = n === 1 ? "" : "s";
+    const heading = only === 0 ? "دفعات مستحقة اليوم" : only != null ? `دفعات مستحقة ${dueWhenAr(only)}` : "دفعات الإيجار المستحقة والقادمة";
+    const when = only != null ? `<span dir="ltr">${escapeHtml(dayOf(only))}</span>` : "";
+    const introAr = only === 0
+      ? `حلّ اليوم ${when} موعد استحقاق ${countGen} في حسابك على <strong>دارا</strong>، بإجمالي <strong dir="ltr">${sarAmount(total)}</strong>.`
+      : only != null
+        ? `تذكير: موعد استحقاق ${countGen} في حسابك على <strong>دارا</strong> ${dueWhenAr(only)}، بتاريخ ${when}، بإجمالي <strong dir="ltr">${sarAmount(total)}</strong>.`
+        : `تذكير بمواعيد ${countGen} في حسابك على <strong>دارا</strong>، بإجمالي <strong dir="ltr">${sarAmount(total)}</strong>.`;
+    const introEn = only != null
+      ? `${n} rent installment${s} in your Dara account fall${n === 1 ? "s" : ""} due ${dueWhenEn(only)} (${escapeHtml(dayOf(only))}), ${totalEn}.`
+      : `A reminder of ${n} rent installments in your Dara account, due today or in the coming days, ${totalEn}.`;
     const html = layout(`
-      <h1 style="color:#010f35;margin:0 0 16px;font-size:22px;">دفعات مستحقة اليوم</h1>
+      <h1 style="color:#010f35;margin:0 0 16px;font-size:22px;">${heading}</h1>
       <p style="margin:0 0 12px;color:#334155;line-height:1.7;">
         ${greetingAr(safeName)}،<br/>
-        حلّ اليوم <span dir="ltr">${escapeHtml(payload.date)}</span> موعد استحقاق ${countAr} في حسابك على <strong>دارا</strong>، بإجمالي <strong dir="ltr">${sarAmount(total)}</strong>.
+        ${introAr}
       </p>
-      ${en(`${n} rent installment${n === 1 ? "" : "s"} in your Dara account fall${n === 1 ? "s" : ""} due today (${escapeHtml(payload.date)}), SAR ${total.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} in total.`)}
+      ${en(introEn)}
       <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
         <tr>
           <th style="padding:8px 6px;text-align:right;color:#64748b;font-weight:500;border-bottom:2px solid #e2e8f0;">المستأجر</th>
@@ -790,15 +820,15 @@ export class EmailService {
           عرض الدفعات · View payments
         </a>
       </div>
-      <p style="margin:24px 0 0;color:#64748b;font-size:13px;">يمكنك إيقاف هذا البريد من الإعدادات ← الإشعارات.</p>
-      ${en("You can turn this email off in Settings → Notifications.", "muted")}
+      <p style="margin:24px 0 0;color:#64748b;font-size:13px;">يمكنك تغيير مواعيد التذكير أو إيقافه من الإعدادات ← الإشعارات.</p>
+      ${en("You can change when you are reminded, or turn it off, in Settings → Notifications.", "muted")}
     `);
-    const lines = shown.map((l) => `- ${l.tenantName || "—"}${l.place ? ` · ${l.place}` : ""}${l.contractNumber ? ` (${l.contractNumber})` : ""}: ${sarAmount(l.remaining)}`).join("\n");
+    const lines = shown.map((l) => `- ${l.tenantName || "—"}${l.place ? ` · ${l.place}` : ""}${l.contractNumber ? ` (${l.contractNumber})` : ""}: ${sarAmount(l.remaining)}${only != null ? "" : ` (${dueWhenAr(l.daysLeft)} ${l.dueDate})`}`).join("\n");
     return this.send({
       to,
-      subject: `دارا: ${countAr} مستحقة اليوم · Rent due today`,
+      subject: only != null ? `دارا: ${countAr} ${n === 2 ? "مستحقتان" : "مستحقة"} ${dueWhenAr(only)} · Rent due ${dueWhenEn(only)}` : `دارا: تذكير بمواعيد ${countGen} · Rent reminder`,
       html,
-      text: `${greetingAr(name)}،\nحلّ اليوم ${payload.date} موعد استحقاق ${countAr} بإجمالي ${sarAmount(total)}:\n${lines}\n\n${COLLECTIONS_PAGE_URL}\n\nإيقاف هذا البريد: الإعدادات ← الإشعارات.`,
+      text: `${greetingAr(name)}،\n${introAr.replace(/<[^>]+>/g, "")}\n${lines}\n\n${COLLECTIONS_PAGE_URL}\n\nتغيير مواعيد التذكير أو إيقافه: الإعدادات ← الإشعارات.`,
       category: "due-payments",
     });
   }
