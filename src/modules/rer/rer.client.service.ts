@@ -54,46 +54,60 @@ export class RerClientService {
     return this.token.value;
   }
 
-  /** One page of transfers for a region and date window (inclusive, YYYY-MM-DD). */
-  async transactions(region: string, from: string, to: string, page: number): Promise<RerPage> {
+  /**
+   * GET a gateway path and return RER's answer whatever its status, so a caller can tell
+   * "no such record" (a 400) from a failure. `label` is what errors and logs name — never the
+   * query, which can hold a person's ID.
+   */
+  private async getJson(path: string, qs: URLSearchParams, label: string, opts: { timeoutMs: number; retries: number }): Promise<{ status: number; body: any }> {
     const c = this.config();
     if (!rerConfigured(c)) throw new RerError("RER is not configured (RER_CLIENT_ID / RER_CLIENT_SECRET)");
-    const qs = new URLSearchParams({ FromDate: from, ToDate: to, Region: region, Page: String(page) });
-    const url = `${c.baseUrl}/gateway/external/transactions/v1.0/${c.txPath}?${qs}`;
     let refreshed = false;
     for (let attempt = 0; ; attempt++) {
       try {
         const token = await this.accessToken(c);
-        const res = await fetch(url, {
+        const res = await fetch(`${c.baseUrl}/gateway/external/${path}?${qs}`, {
           headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(opts.timeoutMs),
         });
         if (res.status === 401 && !refreshed) {
           refreshed = true;
           this.token = null;
           continue;
         }
-        if ((res.status === 408 || res.status >= 500) && attempt < RETRIES) {
+        if ((res.status === 408 || res.status >= 500) && attempt < opts.retries) {
           await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
           continue;
         }
-        const body: any = await res.json().catch(() => null);
-        if (!res.ok) throw new RerError(`RER ${c.txPath}: HTTP ${res.status} ${body?.message ?? body?.error ?? ""}`.trim(), res.status);
-        return {
-          data: Array.isArray(body?.data) ? body.data : [],
-          page: Number(body?.page) || page,
-          pageSize: Number(body?.pageSize) || 0,
-          totalPages: Number(body?.totalPages ?? body?.totalPage) || 0,
-        };
+        return { status: res.status, body: await res.json().catch(() => null) };
       } catch (err: any) {
         if (err instanceof RerError) throw err;
-        if (attempt < RETRIES) {
-          this.logger.warn(`RER ${region} p${page}: ${err?.message || err} — retrying`);
+        if (attempt < opts.retries) {
+          this.logger.warn(`RER ${label}: ${err?.message || err} — retrying`);
           await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
           continue;
         }
-        throw new RerError(`RER ${c.txPath}: ${err?.message || err}`);
+        throw new RerError(`RER ${label}: ${err?.message || err}`);
       }
     }
+  }
+
+  /** One page of transfers for a region and date window (inclusive, YYYY-MM-DD). */
+  async transactions(region: string, from: string, to: string, page: number): Promise<RerPage> {
+    const { txPath } = this.config();
+    const qs = new URLSearchParams({ FromDate: from, ToDate: to, Region: region, Page: String(page) });
+    const { status, body } = await this.getJson(`transactions/v1.0/${txPath}`, qs, `${txPath} ${region} p${page}`, { timeoutMs: TIMEOUT_MS, retries: RETRIES });
+    if (status < 200 || status >= 300) throw new RerError(`RER ${txPath}: HTTP ${status} ${body?.message ?? body?.error ?? ""}`.trim(), status);
+    return {
+      data: Array.isArray(body?.data) ? body.data : [],
+      page: Number(body?.page) || page,
+      pageSize: Number(body?.pageSize) || 0,
+      totalPages: Number(body?.totalPages ?? body?.totalPage) || 0,
+    };
+  }
+
+  /** A Verification service GET ("title/verify-title", "validate-title", "title/search/basic"). A person is waiting: one retry, short timeout. */
+  verification(path: string, params: Record<string, string>): Promise<{ status: number; body: any }> {
+    return this.getJson(`Verification/v1.0/${path}`, new URLSearchParams(params), path, { timeoutMs: 25_000, retries: 1 });
   }
 }

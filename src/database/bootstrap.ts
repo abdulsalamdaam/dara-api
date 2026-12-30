@@ -930,6 +930,14 @@ export async function ensureSchema(): Promise<void> {
     } catch (err: any) {
       log.warn(`ensure rer transactions failed: ${err?.message || err}`);
     }
+    // 0113: rer_inquiries (deed lookups at the Real Estate Registry). Only that tab reads it; a failure disables it.
+    try {
+      const ri = findSqlFile(join("drizzle", "0113_rer_inquiries.sql"));
+      if (ri) await client.query(readFileSync(ri, "utf8"));
+      else log.warn("0113_rer_inquiries.sql not found — the RER inquiries tab has no table");
+    } catch (err: any) {
+      log.warn(`ensure rer inquiries failed: ${err?.message || err}`);
+    }
     // 0107: the admin assistant's sessions, messages and files. Only the /admin assistant reads them; a failure disables it.
     try {
       const as = findSqlFile(join("drizzle", "0107_admin_assistant.sql"));
