@@ -113,8 +113,8 @@ describe("RER inquiries (database)", { skip: fv2DbSkip }, () => {
     assert.equal(r.added, 1);
     assert.deepEqual(Object.keys(r.inquiry.deeds), ["11"]);
     assert.equal((await svc.addDeeds(1, id, ["11"])).added, 0);
-    const { rows } = await t.pool.query("select deed_type, owner_id, issue_date_hijri, user_id from deeds");
-    assert.deepEqual(rows, [{ deed_type: "real_estate_registry", owner_id: 5, issue_date_hijri: "1448-07-21", user_id: 1 }]);
+    const { rows } = await t.pool.query("select deed_type, owner_id, deed_owners, issue_date_hijri, user_id from deeds");
+    assert.deepEqual(rows, [{ deed_type: "real_estate_registry", owner_id: 5, deed_owners: [{ name: "Synthetic Landlord", idNumber: ID }], issue_date_hijri: "1448-07-21", user_id: 1 }]);
     // removed in Dara, then added again
     await t.pool.query("update deeds set deleted_at = now(), notes = 'old'");
     assert.equal((await svc.addDeeds(1, id, ["11"])).added, 1);

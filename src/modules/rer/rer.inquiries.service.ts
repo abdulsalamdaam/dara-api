@@ -210,14 +210,16 @@ export class RerInquiriesService {
     const r = await this.one(accountId, id);
     const pick = this.titlesOf(r).filter((t) => wanted.includes(t.number) && t.status === "active" && !r.deeds[t.number]);
     let ownerId: number | null = null;
+    // RER answered for this landlord's ID, so the deed page names them as an owner (co-owners are not in the answer).
+    let deedOwners: Array<{ name: string; idNumber: string | null }> | null = null;
     if (r.ownerId) {
-      const [o] = await this.db.select({ id: ownersTable.id }).from(ownersTable)
+      const [o] = await this.db.select({ id: ownersTable.id, name: ownersTable.name, idNumber: ownersTable.idNumber }).from(ownersTable)
         .where(and(eq(ownersTable.id, r.ownerId), eq(ownersTable.userId, accountId), isNull(ownersTable.deletedAt)));
-      ownerId = o?.id ?? null;
+      if (o) { ownerId = o.id; deedOwners = [{ name: o.name, idNumber: o.idNumber }]; }
     }
     if (pick.length) {
       const values = pick.map((t) => ({
-        userId: accountId, deedNumber: t.number, deedType: "real_estate_registry", ownerId,
+        userId: accountId, deedNumber: t.number, deedType: "real_estate_registry", ownerId, deedOwners,
         issueDate: t.registrationDate ? new Date(`${t.registrationDate}T00:00:00.000Z`) : null,
         issueDateHijri: t.registrationDateHijri, issuingAuthority: "السجل العقاري", isDemo: false,
       }));
@@ -227,7 +229,7 @@ export class RerInquiriesService {
         set: {
           deletedAt: null, deedType: sql`excluded.deed_type`, ownerId: sql`excluded.owner_id`, issueDate: sql`excluded.issue_date`,
           issueDateHijri: sql`excluded.issue_date_hijri`, issuingAuthority: sql`excluded.issuing_authority`,
-          documentUrl: null, documentName: null, ownerNationalId: null, deedOwners: null, copyDate: null, registryNumber: null, notes: null,
+          documentUrl: null, documentName: null, ownerNationalId: null, deedOwners: sql`excluded.deed_owners`, copyDate: null, registryNumber: null, notes: null,
           ejarSource: null, ejarRaw: null,
         },
         setWhere: sql`${deedsTable.deletedAt} is not null`,
